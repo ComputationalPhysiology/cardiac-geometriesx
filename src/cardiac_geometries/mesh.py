@@ -52,9 +52,9 @@ def transform_markers(
     if "LV_ENDO" in markers:
         # UKB geometries from ukb-atlas >= 2.0
         epi = [markers["EPI"][0]]
-        if "RV_SEPTUM" in markers:
-            # The LV-only geometries are closed on the RV side by the RV septum
-            epi.append(markers["RV_SEPTUM"][0])
+        # The LV-only geometries are closed on the RV side by the RV septum and the septal
+        # bridge (between the RV insertion line and the epicardium); both are epicardium
+        epi += [markers[name][0] for name in ("RV_SEPTUM", "SEPTAL_BRIDGE") if name in markers]
         # The base is the basal cap (BASE, e.g. a patient mesh) and the valves, whichever exist:
         # clipped UKB geometries have BASE only, the ones with outflow tracts the valves only
         valves = [markers[valve][0] for valve in ("MV", "AV", "TV", "PV") if valve in markers]
@@ -124,9 +124,8 @@ def doste_markers(markers: dict[str, tuple[int, int]]) -> dict[str, list[int]]:
             "in the UKB geometries with outflow tracts (not clipped)"
         )
     epi = [markers["EPI"][0]]
-    if "RV_SEPTUM" in markers:
-        # The LV-only geometries are closed on the RV side by the RV septum
-        epi.append(markers["RV_SEPTUM"][0])
+    # The LV-only geometries are closed on the RV side by the RV septum and the septal bridge
+    epi += [markers[name][0] for name in ("RV_SEPTUM", "SEPTAL_BRIDGE") if name in markers]
     transformed = {
         "lv": [markers["LV_ENDO"][0]],
         "epi": epi,
@@ -599,7 +598,8 @@ def biv_ellipsoid(
     rv_radius_z : float, optional
         Radius of the right ventricle in the z-direction, by default 4.3
     create_fibers : bool, optional
-        If True create analytic fibers, by default False
+        If True create rule-based fibers with fenicsx-ldrb (the method of Bayer et al. 2012),
+        by default False
     fiber_angle_endo : float, optional
         Angle for the endocardium, by default 60
     fiber_angle_epi : float, optional
