@@ -248,7 +248,10 @@ def test_transform_markers_ukb():
 
     lv = {"LV_ENDO": (1, 2), "EPI": (2, 2), "RV_SEPTUM": (3, 2), "SEPTAL_BRIDGE": (4, 2)}
     lv |= {"MV": (5, 2), "AV": (6, 2), "MV_CAP": (7, 2), "AV_CAP": (8, 2), "Wall": (9, 3)}
-    assert transform_markers(lv) == {"lv": [1], "epi": [2, 3], "base": [5, 6]}
+    # The septal bridge closes the LV-only geometry between the RV septum and the epicardium, so
+    # it is epicardium too; without it the bridge has no boundary condition and its fibers come
+    # out endocardial
+    assert transform_markers(lv) == {"lv": [1], "epi": [2, 3, 4], "base": [5, 6]}
 
 
 @pytest.mark.skipif(not HAS_UKB, reason="UKB atlas is not installed")
@@ -317,7 +320,7 @@ def test_doste_markers():
 
     lv = {"LV_ENDO": (1, 2), "EPI": (2, 2), "RV_SEPTUM": (3, 2), "SEPTAL_BRIDGE": (4, 2)}
     lv |= {"MV": (5, 2), "AV": (6, 2), "Wall": (7, 3)}
-    assert doste_markers(lv) == {"lv": [1], "epi": [2, 3], "mv": [5], "av": [6]}
+    assert doste_markers(lv) == {"lv": [1], "epi": [2, 3, 4], "mv": [5], "av": [6]}
 
     clipped = {"LV_ENDO": (1, 2), "RV_ENDO": (2, 2), "EPI": (3, 2), "BASE": (4, 2)}
     with pytest.raises(ValueError, match="not clipped"):
