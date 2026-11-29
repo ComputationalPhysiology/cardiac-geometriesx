@@ -598,7 +598,8 @@ def biv_ellipsoid(
     rv_radius_z : float, optional
         Radius of the right ventricle in the z-direction, by default 4.3
     create_fibers : bool, optional
-        If True create analytic fibers, by default False
+        If True create rule-based fibers with fenicsx-ldrb (the method of Bayer et al. 2012),
+        by default False
     fiber_angle_endo : float, optional
         Angle for the endocardium, by default 60
     fiber_angle_epi : float, optional

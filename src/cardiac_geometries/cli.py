@@ -785,7 +785,7 @@ def lv_ellipsoid_2D(
     "--create-fibers",
     default=False,
     is_flag=True,
-    help="If True create analytic fibers",
+    help="If True create rule-based fibers with fenicsx-ldrb (Bayer et al. 2012)",
     show_default=True,
 )
 @click.option(
