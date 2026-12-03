@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import shutil
 import warnings
 from dataclasses import dataclass, field
@@ -38,12 +39,14 @@ def geometry_path(folder: str | Path, backend: str = DEFAULT_IO_BACKEND) -> Path
     return Path(folder) / f"geometry{IO_BACKEND_SUFFIXES[check_io_backend(backend)]}"
 
 
+#: The order in which :func:`find_geometry_file` looks for a folder's geometry file.
+FIND_ORDER: tuple[str, ...] = ("h5py", "adios2")
+
+
 def find_geometry_file(folder: str | Path) -> Path | None:
     """The geometry file in `folder`: ``geometry.h5``, else ``geometry.bp``, else None."""
     found = [
-        path
-        for path in (geometry_path(folder, backend) for backend in ("h5py", "adios2"))
-        if path.exists()
+        path for path in (geometry_path(folder, backend) for backend in FIND_ORDER) if path.exists()
     ]
     if len(found) > 1:
         logger.warning(
@@ -144,6 +147,24 @@ def load_additional_data(
     return _read_additional_data(attributes, path, mesh, backend)[0]
 
 
+def _warn_about_other_backend_files(path: Path) -> None:
+    """Warn if a geometry file of the same stem as `path`, written with another backend, is
+    beside it: a folder that holds both is read through :func:`find_geometry_file`."""
+    others = [
+        path.with_suffix(suffix)
+        for suffix in IO_BACKEND_SUFFIXES.values()
+        if suffix != path.suffix and path.with_suffix(suffix).exists()
+    ]
+    if not others:
+        return
+    preferred = path.with_suffix(IO_BACKEND_SUFFIXES[FIND_ORDER[0]])
+    names = ", ".join(other.name for other in others)
+    logger.warning(
+        f"{path.parent} holds {names} beside {path.name}, and saving keeps it. Where a folder "
+        f"holds both, find_geometry_file reads {preferred.name}; remove the one you do not want."
+    )
+
+
 def save_geometry(
     path: Path,
     mesh: dolfinx.mesh.Mesh,
@@ -170,10 +191,12 @@ def save_geometry(
     the version of cardiac-geometriesx that wrote the file as ``cardiac_geometry_version``,
     replacing any earlier value; `info` itself is not changed.
 
-    Deleted first, on rank 0: any file at `path`, the geometry file of the same stem written
-    with the other backend, and the JSON files that a format-0 file of the same stem kept
-    beside it (``markers_<stem>.json``, ``info_<stem>.json``, ``microstructure_<stem>.json``
-    and ``additional_data_<stem>.json``), which would describe another file.
+    Deleted first, on rank 0: any file at `path`, and the JSON files that a format-0 file of
+    the same stem kept beside it (``markers_<stem>.json``, ``info_<stem>.json``,
+    ``microstructure_<stem>.json`` and ``additional_data_<stem>.json``), which would describe
+    another file. A file of the same stem written with the other backend is kept, with a
+    warning: a folder that holds both is read through :func:`find_geometry_file`, which picks
+    ``geometry.h5``.
 
     `backend` is the io4dolfinx backend ("adios2" or "h5py"). If None it is
     inferred from the suffix of `path` (:func:`infer_io_backend`).
@@ -184,10 +207,7 @@ def save_geometry(
 
     if comm.rank == 0:
         _remove_path(path)
-        # from_folder would read a geometry file of the other backend in place of this one
-        for suffix in IO_BACKEND_SUFFIXES.values():
-            if suffix != path.suffix:
-                _remove_path(path.with_suffix(suffix))
+        _warn_about_other_backend_files(path)
         for sidecar in (markers_path, info_path, microstructure_path, additional_data_path):
             _remove_path(sidecar(path))
     comm.barrier()
@@ -317,6 +337,53 @@ class Geometry:
             unit=self.unit,
             additional_data_info=self.additional_data_info,
         )
+
+    def save_replacing(self, path: str | Path) -> None:
+        """Save the geometry over the existing file `path` (:meth:`save`), so that a failure
+        leaves the original file.
+
+        The geometry is saved beside `path` under a hidden name, and rank 0 then swaps it in.
+        `path` may be a directory (adios2's ``.bp``), which :func:`os.replace` cannot put over a
+        non-empty one, so the original is first moved aside, and removed once the new file is in
+        place. Every rank raises :class:`RuntimeError` if the swap fails, so that no rank is left
+        waiting at a collective call.
+        """
+        path = Path(path)
+        comm = self.mesh.comm
+        tmp = path.with_name(f".{path.stem}.save-tmp{path.suffix}")
+        old = path.with_name(f".{path.stem}.save-old{path.suffix}")
+
+        def restore() -> None:
+            if comm.rank == 0:
+                if not path.exists() and old.exists():
+                    os.replace(old, path)
+                _remove_path(tmp)
+
+        try:
+            self.save(tmp)
+        except BaseException:
+            restore()
+            raise
+        comm.Barrier()
+        error: str | None = None
+        if comm.rank == 0:
+            try:
+                _remove_path(old)
+                os.replace(path, old)
+                os.replace(tmp, path)
+                _remove_path(old)
+            except Exception as e:
+                error = f"{type(e).__name__}: {e}"
+                try:
+                    restore()
+                except Exception as e2:
+                    error += f" (and restoring the original failed: {type(e2).__name__}: {e2})"
+            except BaseException:
+                restore()
+                raise
+        error = comm.bcast(error, root=0)
+        if error is not None:
+            raise RuntimeError(f"Could not replace {path} with the saved geometry: {error}")
 
     def save_folder(self, folder: str | Path, backend: str = DEFAULT_IO_BACKEND) -> None:
         """Save the geometry to a folder containing mesh and markers files.

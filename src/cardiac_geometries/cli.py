@@ -1931,6 +1931,17 @@ def _geometry_file(file: Path | str) -> Path:
     return path
 
 
+def _read_geometry(comm: MPI.Comm, path: Path):
+    """The geometry in the file `path`, or a ClickException if its format is too new."""
+    from .geometry import Geometry
+    from .metadata import FormatError
+
+    try:
+        return Geometry.from_file(comm=comm, path=path)
+    except FormatError as e:
+        raise click.ClickException(str(e)) from e
+
+
 @click.command(name="check", help="Check a geometry file against the standard")
 @click.argument("file", required=True, type=click.Path(exists=True, dir_okay=True))
 def check_command(file: Path):
@@ -1960,16 +1971,11 @@ def check_command(file: Path):
 @click.argument("file", required=True, type=click.Path(exists=True, dir_okay=True))
 @click.option("--json", "as_json", is_flag=True, help="Print the summary as JSON")
 def inspect_command(file: Path, as_json: bool):
-    from .geometry import Geometry
-    from .metadata import FormatError
     from .summary import format_summary, summarize
 
     comm = MPI.COMM_WORLD
     file = _geometry_file(file)
-    try:
-        geo = Geometry.from_file(comm=comm, path=file)
-    except FormatError as e:
-        raise click.ClickException(str(e)) from e
+    geo = _read_geometry(comm, file)
     summary = summarize(geo, Path(file))
     if comm.rank == 0:
         click.echo(json.dumps(summary, default=str) if as_json else format_summary(summary))
@@ -2005,18 +2011,13 @@ def convert_command(source: Path, out: Path, mapping: Path):
 )
 def export_command(file: Path, outdir: Path | None):
     from .export import export
-    from .geometry import Geometry
-    from .metadata import FormatError
 
     comm = MPI.COMM_WORLD
     file = _geometry_file(file)
     if comm.size > 1:
         raise click.ClickException("export works in serial: run it on one process")
     folder = Path(outdir) if outdir is not None else file.parent / f"{file.stem}-viz"
-    try:
-        geo = Geometry.from_file(comm=comm, path=file)
-    except FormatError as e:
-        raise click.ClickException(str(e)) from e
+    geo = _read_geometry(comm, file)
     try:
         written = export(geo, folder)
     except ImportError as e:
@@ -2037,69 +2038,25 @@ def export_command(file: Path, outdir: Path | None):
     help="Function space of the field",
 )
 def celltype_command(file: Path, endo: float, epi: float, space: str):
-    import os
-    import shutil
-
     from .celltype import add_celltype
-    from .geometry import Geometry
-    from .metadata import FormatError
 
     comm = MPI.COMM_WORLD
     path = _geometry_file(file)
-    try:
-        geo = Geometry.from_file(comm=comm, path=path)
-    except FormatError as e:
-        raise click.ClickException(str(e)) from e
+    geo = _read_geometry(comm, path)
+    if geo.file_format == 0:
+        # It has no unit, and the JSON files beside it would be left describing a format-1 file
+        raise click.ClickException(
+            f"{path} is a geometry file of format 0. Convert it into format 1 with "
+            "`geox convert` first, and run celltype on the result"
+        )
     try:
         add_celltype(geo, endo=endo, epi=epi, space=space)
     except ValueError as e:
         raise click.ClickException(str(e)) from e
-    # Save beside the file and swap it in, so that a failed save leaves the original. The file
-    # may be a directory (adios2's .bp), which os.replace cannot put over a non-empty one.
-    tmp = comm.bcast(path.with_name(f".{path.stem}.celltype-tmp{path.suffix}"), root=0)
-    old = path.with_name(f".{path.stem}.celltype-old{path.suffix}")
-
-    def remove(p: Path) -> None:
-        if p.is_dir():
-            shutil.rmtree(p)
-        else:
-            p.unlink(missing_ok=True)
-
-    def restore() -> None:
-        if comm.rank == 0:
-            if not path.exists() and old.exists():
-                os.replace(old, path)
-            remove(tmp)
-
     try:
-        geo.save(tmp)
-    except BaseException:
-        restore()
-        raise
-    comm.Barrier()
-    # Rank 0 alone moves the files, so it tells the others whether it succeeded: a rank that
-    # raised alone would leave the rest waiting at the next collective call
-    error: str | None = None
-    if comm.rank == 0:
-        try:
-            remove(old)
-            os.replace(path, old)
-            os.replace(tmp, path)
-            remove(old)
-        except Exception as e:
-            error = f"{type(e).__name__}: {e}"
-            try:
-                restore()
-            except Exception as e2:
-                error += f" (and restoring the original failed: {type(e2).__name__}: {e2})"
-        except BaseException:
-            restore()
-            raise
-    error = comm.bcast(error, root=0)
-    if error is not None:
-        raise click.ClickException(
-            f"Could not replace {path} with the file holding the celltype: {error}"
-        )
+        geo.save_replacing(path)
+    except RuntimeError as e:
+        raise click.ClickException(str(e)) from e
     if comm.rank == 0:
         click.echo(f"Wrote celltype to {file}")
 

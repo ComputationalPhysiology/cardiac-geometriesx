@@ -342,7 +342,7 @@ def test_convert_refuses_an_out_that_would_delete_the_source(rodero_like, tmp_pa
     case = tmp_path / "case"
     shutil.copytree(folder, case)
     before = sorted(p.name for p in case.iterdir())
-    # the folder's geometry.bp would be deleted by saving geometry.h5 beside it
+    # geometry.h5 beside the folder's geometry.bp shares its stem, and so its JSON files
     with pytest.raises(ValueError, match="geometry.bp"):
         convert(case, case / "geometry.h5", mapping)
     with pytest.raises(ValueError, match="geometry.bp"):

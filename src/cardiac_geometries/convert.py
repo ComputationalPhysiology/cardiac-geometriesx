@@ -205,8 +205,9 @@ def _is_folder(source: Path) -> bool:
 
 
 def _refuse_to_delete_the_source(source: Path, out: Path) -> None:
-    """Saving `out` deletes the geometry file of the other backend with the same stem, and
-    the JSON files of that stem, so it must not be the source's geometry file."""
+    """Saving `out` replaces a file at `out` and deletes the JSON files of its stem, which a
+    format-0 source keeps its markers and fibres in, so `out` must not be the source's geometry
+    file nor share its folder and stem."""
     src_file = find_geometry_file(source) if _is_folder(source) else source
     if src_file is None:
         return
@@ -214,8 +215,9 @@ def _refuse_to_delete_the_source(source: Path, out: Path) -> None:
     same_stem = out.parent == src_file.parent and out.stem == src_file.stem
     if out == src_file or same_stem:
         raise ValueError(
-            f"Saving {out.name} would delete the source's file {src_file.name} in "
-            f"{src_file.parent}: write the result under another name or folder"
+            f"Saving {out.name} would replace the source's file {src_file.name} in "
+            f"{src_file.parent}, or delete the JSON files of its stem: write the result under "
+            "another name or folder"
         )
 
 

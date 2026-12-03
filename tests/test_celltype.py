@@ -157,7 +157,7 @@ def test_cli_celltype_twice(lv, tmp_path, caplog):
     assert list(second.additional_data) == ["celltype"]
     assert np.array_equal(_by_position(second.additional_data["celltype"]), before)
     assert not [p for p in check(second) if p.code == "C8"]
-    assert not list(path.parent.glob(".*celltype-tmp*"))
+    assert not list(path.parent.glob(".*save-tmp*"))
 
 
 @pytest.mark.parametrize("suffix", [".h5", ".bp"])
@@ -200,7 +200,7 @@ def test_cli_failing_swap_fails_on_every_rank_and_keeps_the_file(lv, tmp_path, m
     real = os.replace
 
     def replace(src, dst, *args, **kwargs):
-        if "celltype-tmp" in str(src):
+        if "save-tmp" in str(src):
             raise OSError("cannot rename")
         return real(src, dst, *args, **kwargs)
 
@@ -224,6 +224,25 @@ def test_cli_celltype_on_a_bp_directory(lv, tmp_path):
     assert path.is_dir()
     assert "celltype" in Geometry.from_file(comm, path).additional_data
     assert list(path.parent.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("suffix", [".h5", ".bp"])
+def test_cli_celltype_refuses_a_format0_file(lv, tmp_path, suffix):
+    """A format-0 file has no unit, and its JSON files beside it would be left describing a
+    file of format 1: celltype refuses it, and points to geox convert."""
+    from conftest import write_format0
+
+    folder = comm.bcast(tmp_path, root=0)
+    path = folder / f"geometry{suffix}"
+    old = Geometry(mesh=lv.mesh, markers=lv.markers, cfun=lv.cfun, ffun=lv.ffun)
+    write_format0(path, old)
+    before = sorted(p.name for p in folder.iterdir())
+    r = CliRunner(env={"COLUMNS": "400"}).invoke(app, ["celltype", str(path)])
+    assert r.exit_code == 1
+    assert "format 0" in r.output and "geox convert" in r.output
+    comm.Barrier()
+    assert sorted(p.name for p in folder.iterdir()) == before
+    assert Geometry.from_file(comm, path).file_format == 0
 
 
 @pytest.mark.parametrize("endo, epi", [(-0.1, 0.3), (0.3, 1.5), (0.6, 0.5)])

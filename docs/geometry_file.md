@@ -73,7 +73,9 @@ holds an `info.json`.
   converted file's `info["source_info"]`.
 - `Geometry.save` always writes format 1. It deletes the four old JSON files of the same stem
   (`markers_<stem>.json`, `info_<stem>.json`, `microstructure_<stem>.json` and
-  `additional_data_<stem>.json`), which would describe another file.
+  `additional_data_<stem>.json`), which would describe another file. It keeps a file of the
+  same stem written with the other backend (`geometry.bp` beside `geometry.h5`) and warns
+  about it: a command given a folder that holds both reads `geometry.h5`.
 - `Geometry.save_folder` and `Geometry.from_folder` are deprecated. Use `save` and `from_file`.
 - `geox convert` turns a format-0 geometry into format 1 ([below](geometry-file-convert)).
 

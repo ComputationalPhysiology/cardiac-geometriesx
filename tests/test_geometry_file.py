@@ -529,6 +529,32 @@ def test_rotate_cli_reads_an_old_folder_without_a_deprecation_warning(tmp_path):
     assert "rotation_matrix" in new.info
 
 
+@BACKENDS
+def test_save_keeps_the_file_of_the_other_backend_and_warns(tmp_path, backend, suffix, caplog):
+    comm = MPI.COMM_WORLD
+    folder = comm.bcast(tmp_path, root=0)
+    other_suffix = ".bp" if suffix == ".h5" else ".h5"
+    geo = make_cube_geometry(comm, fields=False)
+    geo.save(folder / f"geometry{other_suffix}")
+    with caplog.at_level("WARNING", logger="cardiac_geometries"):
+        geo.save(folder / f"geometry{suffix}")
+    assert (folder / f"geometry{other_suffix}").exists()
+    assert (folder / f"geometry{suffix}").exists()
+    if comm.rank == 0:
+        assert f"geometry{other_suffix}" in caplog.text
+        # names the file that find_geometry_file reads
+        assert "geometry.h5" in caplog.text and "reads" in caplog.text
+
+
+def test_save_without_a_file_of_the_other_backend_does_not_warn(tmp_path, caplog):
+    comm = MPI.COMM_WORLD
+    folder = comm.bcast(tmp_path, root=0)
+    geo = make_cube_geometry(comm, fields=False)
+    with caplog.at_level("WARNING", logger="cardiac_geometries"):
+        geo.save(folder / "geometry.h5")
+    assert caplog.text == ""
+
+
 def test_find_geometry_file(tmp_path):
     assert geometry.find_geometry_file(tmp_path) is None
     (tmp_path / "geometry.bp").mkdir()

@@ -225,8 +225,8 @@ additional_data_info = {
     "l0": {"description": "Longitudinal direction, unit length"},
 }
 
-# Overwrite the existing geometry.h5 file to include the new data. `save_geometry` deletes the
-# old file first.
+# Overwrite the existing geometry.h5 file to include the new data. `save_geometry` replaces the
+# old file.
 # Note: We use the existing mesh/markers to ensure consistency, and we keep the unit of the
 # geometry, which the file records
 cg.geometry.save_geometry(
