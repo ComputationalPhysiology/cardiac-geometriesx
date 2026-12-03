@@ -18,6 +18,11 @@ parts:
     - file: demos/additional_data.py
     - file: docs/gui.md
 
+  - caption: The geometry file
+    chapters:
+    - file: docs/geometry_file.md
+    - file: demos/convert.py
+
   - caption: Published meshes
     chapters:
     - file: docs/published_meshes.md

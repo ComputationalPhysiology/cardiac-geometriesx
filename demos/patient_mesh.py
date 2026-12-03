@@ -76,7 +76,7 @@ print(geo.markers)
 # The same from the command line:
 #
 # ```
-# geo from-volume patient_mesh/geometry patient_mesh/volume.vtu \
+# geox from-volume patient_mesh/geometry patient_mesh/volume.vtu \
 #     --surface LV_ENDO=patient_mesh/lv_endo.ply --surface EPI=patient_mesh/epi.ply \
 #     --surface BASE=patient_mesh/base.ply --unit mm --create-fibers
 # ```
@@ -85,6 +85,31 @@ print(geo.markers)
 # millimetres, and surfaces whose nodes do not coincide exactly with the volume's can be matched within
 # a distance `tol` (`--tol`). Instead of surface files, a rule on the boundary faces can label them
 # (`rule=...`, from Python only).
+#
+# A volume that already carries cell regions, fibers or fields can bring them along. Name the
+# cell-data array with the tag of each cell (`cell_tags=`) and give a name to every tag
+# (`cell_names=`); name the arrays that hold `f0`, `s0` and `n0` (`fibers=`, instead of computing
+# them with `create_fibers`); and copy other arrays in as fields (`fields=`), each with a `unit`, a
+# `values` legend or a `description`. On the command line the same goes into one TOML file given
+# with `--data`:
+#
+# ```toml
+# cell_tags = "tissue"
+#
+# [cells]
+# 1 = "LV_WALL"
+# 2 = "RV_WALL"
+#
+# [fibers]
+# f0 = "fibre_dir"
+# s0 = "sheet_dir"
+#
+# [fields.height]
+# array = "height"
+# unit = "mm"
+# ```
+#
+# See [the geometry file page](../docs/geometry_file.md) for the full table.
 #
 # Let us plot the facet markers and the fibers
 

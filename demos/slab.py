@@ -25,10 +25,7 @@ if not geodir.exists():
 
 # If the folder already exist, then we just load the geometry
 
-geo = cardiac_geometries.geometry.Geometry.from_folder(
-    comm=MPI.COMM_WORLD,
-    folder=geodir,
-)
+geo = cardiac_geometries.geometry.Geometry.from_file(MPI.COMM_WORLD, geodir / "geometry.h5")
 
 # Next we will use `pyvista` to plot the mesh
 

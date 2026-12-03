@@ -43,3 +43,38 @@ API Reference
 .. automodule:: cardiac_geometries.fibers.slab
     :members:
     :inherited-members:
+
+
+.. automodule:: cardiac_geometries.metadata
+    :members:
+    :inherited-members:
+
+
+.. automodule:: cardiac_geometries.standard
+    :members:
+    :inherited-members:
+
+
+.. automodule:: cardiac_geometries.check
+    :members:
+    :inherited-members:
+
+
+.. automodule:: cardiac_geometries.summary
+    :members:
+    :inherited-members:
+
+
+.. automodule:: cardiac_geometries.convert
+    :members:
+    :inherited-members:
+
+
+.. automodule:: cardiac_geometries.celltype
+    :members:
+    :inherited-members:
+
+
+.. automodule:: cardiac_geometries.export
+    :members:
+    :inherited-members:

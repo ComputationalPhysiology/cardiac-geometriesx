@@ -35,10 +35,7 @@ if not geodir_std.exists():
         fiber_angle_epi=-60,
     )
 
-geo_std = cardiac_geometries.geometry.Geometry.from_folder(
-    comm=comm,
-    folder=geodir_std,
-)
+geo_std = cardiac_geometries.geometry.Geometry.from_file(comm, geodir_std / "geometry.h5")
 
 # ### Mesh Visualization (Standard Cylinder)
 
@@ -107,10 +104,7 @@ if not geodir_d.exists():
         fiber_space="P_1",
     )
 
-geo_d = cardiac_geometries.geometry.Geometry.from_folder(
-    comm=comm,
-    folder=geodir_d,
-)
+geo_d = cardiac_geometries.geometry.Geometry.from_file(comm, geodir_d / "geometry.h5")
 
 # ### Mesh Visualization (D-shaped Cylinder)
 
@@ -179,10 +173,7 @@ if not geodir_race.exists():
         fiber_space="P_1",
     )
 
-geo_race = cardiac_geometries.geometry.Geometry.from_folder(
-    comm=comm,
-    folder=geodir_race,
-)
+geo_race = cardiac_geometries.geometry.Geometry.from_file(comm, geodir_race / "geometry.h5")
 
 # ### Mesh Visualization (Racetrack Cylinder)
 
@@ -253,10 +244,7 @@ if not geodir_ellip.exists():
         fiber_space="P_1",
     )
 
-geo_ellip = cardiac_geometries.geometry.Geometry.from_folder(
-    comm=comm,
-    folder=geodir_ellip,
-)
+geo_ellip = cardiac_geometries.geometry.Geometry.from_file(comm, geodir_ellip / "geometry.h5")
 
 # ### Mesh Visualization (Elliptical Cylinder)
 

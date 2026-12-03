@@ -58,7 +58,7 @@ for name, kwargs in meshes.items():
             fiber_method="doste",
             fiber_space=kwargs["fiber_space"],
         )
-    geos[name] = cardiac_geometries.geometry.Geometry.from_folder(comm=comm, folder=geodir)
+    geos[name] = cardiac_geometries.geometry.Geometry.from_file(comm, geodir / "geometry.h5")
 
 # Let us first look at the size of the meshes. Since you would typically use quadratic elements
 # for the displacement in a mechanics simulation, we also print the number of degrees of freedom

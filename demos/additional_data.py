@@ -214,9 +214,21 @@ additional_data = {
     "l0": l0,                # Function
 }
 
+# Every field should say what it is. `additional_data_info` gives each entry a `description`, and
+# a `unit` or a `values` legend where those apply. `geox check` refuses a field that has none of
+# the three (code C8). Here the AHA segments are a legend of integers, and the vectors are
+# dimensionless directions.
+
+additional_data_info = {
+    "aha_segments": {"description": "American Heart Association segment of each cell, 1 to 17"},
+    "c0": {"description": "Circumferential direction, unit length"},
+    "l0": {"description": "Longitudinal direction, unit length"},
+}
+
 # Overwrite the existing geometry.h5 file to include the new data. `save_geometry` deletes the
 # old file first.
-# Note: We use the existing mesh/markers to ensure consistency
+# Note: We use the existing mesh/markers to ensure consistency, and we keep the unit of the
+# geometry, which the file records
 cg.geometry.save_geometry(
     path=geodir / "geometry.h5",
     mesh=geo.mesh,
@@ -227,19 +239,19 @@ cg.geometry.save_geometry(
     s0=geo.s0,
     n0=geo.n0,
     additional_data=additional_data,
+    additional_data_info=additional_data_info,
+    unit=geo.unit,
 )
 
 # ## 5. Reloading and Verification
 #
-# We load the geometry from the folder. The `Geometry` object will now populate its
+# We load the geometry from the file. The `Geometry` object will now populate its
 # `additional_data` attribute with our custom fields.
 
-geo_loaded = cg.geometry.Geometry.from_folder(
-    comm=comm,
-    folder=geodir,
-)
+geo_loaded = cg.geometry.Geometry.from_file(comm, geodir / "geometry.h5")
 
 print("Loaded keys:", geo_loaded.additional_data.keys())
+print(geo_loaded.additional_data_info["c0"])
 
 # Verify AHA Segments
 try:
