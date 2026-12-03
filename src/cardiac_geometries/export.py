@@ -53,6 +53,8 @@ def export(geometry: Geometry, outdir: Path) -> list[Path]:
     - ``<name>_points.vtu``: each quadrature function, a point cloud at the quadrature points.
     - ``markers.json``: the legend of the tags.
 
+    MeshTags in ``additional_data`` are not exported, only Functions.
+
     Raises
     ------
     ImportError

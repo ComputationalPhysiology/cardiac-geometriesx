@@ -173,3 +173,48 @@ def test_generator_on_several_ranks_does_not_export(tmp_path, caplog):
     assert not (out / "viz").exists()
     if comm.rank == 0:
         assert "geox export" in caplog.text
+
+
+@serial_only
+def test_export_puts_every_value_on_its_own_cell_or_point(tmp_path):
+    geo = make_cube_geometry(comm, fibres=False, fields=False)
+    mesh_ = geo.mesh
+    tdim = mesh_.topology.dim
+    ncells = mesh_.topology.index_map(tdim).size_local
+    mid = dolfinx.mesh.compute_midpoints(mesh_, tdim, np.arange(ncells, dtype=np.int32))
+
+    def rule(p):
+        return (1 + (p[:, 0] > 0.5) + 2 * (p[:, 1] > 0.5)).astype(np.int32)
+
+    geo.cfun = dolfinx.mesh.meshtags(mesh_, tdim, np.arange(ncells, dtype=np.int32), rule(mid))
+
+    def poly(x):
+        return x[0] + 2 * x[1] + 3 * x[2]
+
+    def poly2(x):
+        return x[0] ** 2 + x[1] * x[2] + x[2]
+
+    dg0 = dolfinx.fem.Function(dolfinx.fem.functionspace(mesh_, ("DG", 0, (3,))), name="mid")
+    # DG0 dof i belongs to cell i here, so look the cells up through the dofmap
+    cell_of_dof = np.empty(ncells, dtype=np.int32)
+    cell_of_dof[dg0.function_space.dofmap.list[:, 0]] = np.arange(ncells)
+    dg0.x.array.reshape(-1, 3)[:] = mid[cell_of_dof]
+
+    p1 = dolfinx.fem.Function(dolfinx.fem.functionspace(mesh_, ("P", 1)), name="lin")
+    p1.interpolate(poly)
+    p2 = dolfinx.fem.Function(dolfinx.fem.functionspace(mesh_, ("P", 2)), name="quad")
+    p2.interpolate(poly2)
+    q2 = dolfinx.fem.Function(utils.space_from_string("Quadrature_2", mesh_, dim=1), name="qpts")
+    xq = q2.function_space.tabulate_dof_coordinates()
+    q2.x.array[:] = poly2(xq.T)
+    geo.additional_data = {"mid": dg0, "lin": p1, "quad": p2, "qpts": q2}
+    export(geo, tmp_path)
+
+    volume = _read(tmp_path / "volume.vtu")
+    np.testing.assert_array_equal(volume.cell_data["Cell tags"], rule(volume.cell_centers().points))
+    np.testing.assert_allclose(volume.cell_data["mid"], volume.cell_centers().points, atol=1e-12)
+    np.testing.assert_allclose(volume.point_data["lin"], poly(volume.points.T), atol=1e-12)
+    quad = _read(tmp_path / "quad.vtu")
+    np.testing.assert_allclose(quad.point_data["quad"], poly2(quad.points.T), atol=1e-12)
+    qpts = _read(tmp_path / "qpts_points.vtu")
+    np.testing.assert_allclose(qpts.point_data["qpts"], poly2(qpts.points.T), atol=1e-12)
