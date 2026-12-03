@@ -156,3 +156,13 @@ def test_a_rank_with_no_cells():
     assert s["mesh"]["vertices"] == 64
     assert abs(s["mesh"]["volume"] - 1) < 1e-12
     assert s["mesh"]["bounds"] == [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]]
+
+
+def test_cli_inspect_accepts_an_adios2_directory(tmp_path):
+    tmp_path = comm.bcast(tmp_path, root=0)
+    path = tmp_path / "cube.bp"
+    make_cube_geometry(comm, fibres=False, fields=False).save(path)
+    assert path.is_dir()
+    r = CliRunner().invoke(app, ["inspect", str(path)])
+    assert r.exit_code == 0, r.output
+    assert comm.rank != 0 or "backend adios2" in r.output

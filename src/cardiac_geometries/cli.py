@@ -1831,7 +1831,7 @@ def rotate(
 
 
 @click.command(name="check", help="Check a geometry file against the standard")
-@click.argument("file", required=True, type=click.Path(exists=True, dir_okay=False))
+@click.argument("file", required=True, type=click.Path(exists=True, dir_okay=True))
 def check_command(file: Path):
     from .check import Problem, check, has_errors
     from .geometry import Geometry
@@ -1855,7 +1855,7 @@ def check_command(file: Path):
 
 
 @click.command(name="inspect", help="Print what a geometry file holds")
-@click.argument("file", required=True, type=click.Path(exists=True, dir_okay=False))
+@click.argument("file", required=True, type=click.Path(exists=True, dir_okay=True))
 @click.option("--json", "as_json", is_flag=True, help="Print the summary as JSON")
 def inspect_command(file: Path, as_json: bool):
     from .geometry import Geometry
