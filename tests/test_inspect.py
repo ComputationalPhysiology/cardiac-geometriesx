@@ -113,7 +113,8 @@ def test_higher_format_exits_1(tmp_path):
     path = tmp_path / "new.h5"
     make_cube_geometry(comm).save(path)
     write_metadata(path, comm, {"format": FORMAT + 1, "info": {}}, "h5py")
-    result = CliRunner().invoke(app, ["inspect", str(path)])
+    # rich-click wraps its error box at the terminal's width, which a long path would overrun
+    result = CliRunner(env={"COLUMNS": "400"}).invoke(app, ["inspect", str(path)])
     assert result.exit_code == 1
     if comm.rank == 0:
         assert f"format {FORMAT + 1}" in result.output

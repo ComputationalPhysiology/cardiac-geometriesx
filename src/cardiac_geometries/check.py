@@ -151,9 +151,9 @@ def check(geometry: Geometry) -> list[Problem]:
     tags[tdim] = _tag_values(comm, geometry.cfun)
 
     # C3
-    named = {tag for tag, _ in markers.values()}
+    named = {dim: {t for t, d in markers.values() if d == dim} for dim in tags}
     for label, dim in (("facet", tdim - 1), ("cell", tdim)):
-        missing = sorted(tags[dim] - named)
+        missing = sorted(tags[dim] - named[dim])
         if missing:
             add("C3", "error", f"{label} tags {missing} have no name in markers")
 

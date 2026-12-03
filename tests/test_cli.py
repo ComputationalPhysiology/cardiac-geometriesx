@@ -515,3 +515,46 @@ def test_slab_dolfinx_higher_order_raises(tmp_path: Path):
 
     with pytest.raises(ValueError, match="gmsh"):
         mesh.slab(tmp_path, use_dolfinx=True, order=2)
+
+
+@pytest.mark.parametrize("command", ["check", "inspect", "export", "celltype"])
+def test_file_commands_refuse_a_folder(command, tmp_path):
+    from conftest import make_cube_geometry
+
+    tmp_path = MPI.COMM_WORLD.bcast(tmp_path, root=0)
+    with_file = tmp_path / "with_file"
+    empty = tmp_path / "empty"
+    if MPI.COMM_WORLD.rank == 0:
+        with_file.mkdir()
+        empty.mkdir()
+    MPI.COMM_WORLD.barrier()
+    make_cube_geometry(MPI.COMM_WORLD).save(with_file / "geometry.h5")
+    runner = CliRunner(env={"COLUMNS": "400"})
+
+    result = runner.invoke(cli.app, [command, str(with_file)])
+    assert result.exit_code == 1
+    if MPI.COMM_WORLD.rank == 0:
+        assert "is a folder" in result.output
+        assert str(with_file / "geometry.h5") in result.output
+
+    result = runner.invoke(cli.app, [command, str(empty)])
+    assert result.exit_code == 1
+    if MPI.COMM_WORLD.rank == 0:
+        assert "geox convert" in result.output
+    assert not any(empty.iterdir())
+
+
+@pytest.mark.skipif(MPI.COMM_WORLD.size > 1, reason="export works in serial")
+def test_export_refuses_a_higher_format_with_a_message(tmp_path):
+    pytest.importorskip("pyvista")
+    from conftest import make_cube_geometry
+
+    from cardiac_geometries.metadata import FORMAT, write_metadata
+
+    path = tmp_path / "new.h5"
+    make_cube_geometry(MPI.COMM_WORLD).save(path)
+    write_metadata(path, MPI.COMM_WORLD, {"format": FORMAT + 1, "info": {}}, "h5py")
+    result = CliRunner(env={"COLUMNS": "400"}).invoke(cli.app, ["export", str(path)])
+    assert result.exit_code == 1
+    assert f"format {FORMAT + 1}" in result.output
+    assert "Traceback" not in result.output

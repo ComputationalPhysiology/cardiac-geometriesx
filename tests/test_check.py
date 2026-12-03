@@ -56,6 +56,17 @@ def test_c2(unit):
     assert ("C2", "error") in codes(check(geo))
 
 
+def test_c3_is_per_dimension():
+    """Rodero's facet BASE (10) and cell PULMONARY_VALVE (10) share a value."""
+    geo = make_cube_geometry(comm)
+    geo.markers = {"Wall": (40, 3), "Other": (1, 2)}
+    problems = check(geo)
+    c3 = [p for p in problems if p.code == "C3"]
+    assert len(c3) == 2
+    assert any("facet" in p.message and "40" in p.message for p in c3)
+    assert any("cell" in p.message and "1" in p.message for p in c3)
+
+
 def test_c3():
     geo = make_cube_geometry(comm)
     retag(geo, lambda x: x[0] < 1e-9, 41)
@@ -88,7 +99,18 @@ def test_c6_lv_without_base():
     geo = make_cube_geometry(comm)
     retag(geo, lambda x: x[0] < 1e-9, 30)
     geo.markers["LV_ENDO"] = (30, 2)
-    assert ("C6", "error") in codes(check(geo))
+    problems = check(geo)
+    assert ("C6", "error") in codes(problems)
+    assert any("LV_ENDO without BASE" in p.message for p in problems if p.code == "C6")
+
+
+def test_c6_lv_without_epi():
+    geo = make_cube_geometry(comm)
+    retag(geo, lambda x: x[0] < 1e-9, 30)
+    geo.markers = {"LV_ENDO": (30, 2), "BASE": (40, 2), "Wall": (1, 3)}
+    problems = check(geo)
+    messages = [p.message for p in problems if p.code == "C6"]
+    assert messages == ["LV_ENDO without EPI"]
 
 
 def test_c7_missing_s0():
@@ -239,7 +261,9 @@ def test_cli_check_exit_codes(tmp_path: Path):
 def test_generators_pass_check(name, tmp_path: Path):
     tmp_path = comm.bcast(tmp_path, root=0)
     kwargs = {} if name == "lv_ellipsoid_2D" else {"create_fibers": True}
-    geo = getattr(cgmesh, name)(tmp_path, comm=comm, **kwargs)
+    getattr(cgmesh, name)(tmp_path, comm=comm, **kwargs)
+    # the file the generator wrote, read back
+    geo = Geometry.from_file(comm, tmp_path / "geometry.h5")
     problems = check(geo)
     for p in problems:
         print(p)

@@ -1909,6 +1909,21 @@ def rotate(
         (outdir / "info.json").write_text(json.dumps(rotated.info, indent=4))
 
 
+def _geometry_file(file: Path | str) -> Path:
+    """`file` as the path of a geometry file. A folder (but an adios2 ``.bp`` directory) is not
+    one: raise a ClickException that names the file inside it, or suggests `geox convert`."""
+    path = Path(file)
+    if path.is_dir() and path.suffix.lower() != ".bp":
+        inside = find_geometry_file(path)
+        if inside is not None:
+            raise click.ClickException(f"{path} is a folder; give the file {inside}")
+        raise click.ClickException(
+            f"{path} is a folder with no geometry.h5 or geometry.bp. If it holds a geometry "
+            "in an older layout, convert it into a file with `geox convert`"
+        )
+    return path
+
+
 @click.command(name="check", help="Check a geometry file against the standard")
 @click.argument("file", required=True, type=click.Path(exists=True, dir_okay=True))
 def check_command(file: Path):
@@ -1917,6 +1932,7 @@ def check_command(file: Path):
     from .metadata import FormatError
 
     comm = MPI.COMM_WORLD
+    file = _geometry_file(file)
     try:
         geo = Geometry.from_file(comm=comm, path=file)
     except FormatError as e:
@@ -1942,6 +1958,7 @@ def inspect_command(file: Path, as_json: bool):
     from .summary import format_summary, summarize
 
     comm = MPI.COMM_WORLD
+    file = _geometry_file(file)
     try:
         geo = Geometry.from_file(comm=comm, path=file)
     except FormatError as e:
@@ -1982,13 +1999,17 @@ def convert_command(source: Path, out: Path, mapping: Path):
 def export_command(file: Path, outdir: Path | None):
     from .export import export
     from .geometry import Geometry
+    from .metadata import FormatError
 
     comm = MPI.COMM_WORLD
-    file = Path(file)
+    file = _geometry_file(file)
     if comm.size > 1:
         raise click.ClickException("export works in serial: run it on one process")
     folder = Path(outdir) if outdir is not None else file.parent / f"{file.stem}-viz"
-    geo = Geometry.from_file(comm=comm, path=file)
+    try:
+        geo = Geometry.from_file(comm=comm, path=file)
+    except FormatError as e:
+        raise click.ClickException(str(e)) from e
     try:
         written = export(geo, folder)
     except ImportError as e:
@@ -2017,7 +2038,7 @@ def celltype_command(file: Path, endo: float, epi: float, space: str):
     from .metadata import FormatError
 
     comm = MPI.COMM_WORLD
-    path = Path(file)
+    path = _geometry_file(file)
     try:
         geo = Geometry.from_file(comm=comm, path=path)
     except FormatError as e:
