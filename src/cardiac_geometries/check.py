@@ -43,6 +43,26 @@ def _owned(u: dolfinx.fem.Function) -> np.ndarray:
     return u.x.array[: V.dofmap.index_map.size_local * bs].reshape(-1, bs)
 
 
+def _element(data: object) -> tuple | None:
+    """``(family, degree, discontinuous)`` of a scalar Function, ``("vector", ...)`` of
+    another value shape, and None for anything that is not a Function."""
+    if not isinstance(data, dolfinx.fem.Function):
+        return None
+    el = data.function_space.ufl_element()
+    if el.reference_value_shape != ():
+        return ("vector", tuple(int(n) for n in el.reference_value_shape), False)
+    return (el.family_name, int(el.degree), bool(getattr(el.basix_element, "discontinuous", False)))
+
+
+def _describe(element: tuple | None) -> str:
+    if element is None:
+        return "something that is not a function"
+    family, degree, discontinuous = element
+    if family == "vector":
+        return f"a function of value shape {degree}"
+    return f"{'DG' if discontinuous else family}{degree}"
+
+
 def _global_max(comm: MPI.Comm, x: np.ndarray) -> float:
     return float(comm.allreduce(float(np.max(x)) if x.size else 0.0, op=MPI.MAX))
 
@@ -108,14 +128,14 @@ def check(geometry: Geometry) -> list[Problem]:
             add("C3", "error", f"{label} tags {missing} have no name in markers")
 
     # C4
-    for name, (tag, dim) in markers.items():
+    for name, (_, dim) in markers.items():
         if name in standard.FACET_NAMES and dim != tdim - 1:
             add("C4", "error", f"{name} is a facet name but has dimension {dim}, not {tdim - 1}")
         elif name in standard.NON_MYOCARDIUM and dim != tdim:
             add("C4", "error", f"{name} is a cell name but has dimension {dim}, not {tdim}")
 
     # C5
-    for name, (tag, dim) in markers.items():
+    for name, (_, dim) in markers.items():
         if name in standard.OLD_FACET_NAMES and dim == tdim - 1:
             add(
                 "C5",
@@ -156,7 +176,9 @@ def check(geometry: Geometry) -> list[Problem]:
         if not any(k in info for k in ("unit", "values", "description")):
             add("C8", "error", f"field {name} has no unit, values or description")
         values = info.get("values")
-        if values is not None and isinstance(data, dolfinx.fem.Function):
+        if values is not None and not values:
+            add("C8", "error", f"field {name} has an empty legend")
+        elif values is not None and isinstance(data, dolfinx.fem.Function):
             legend = np.array(sorted(values.values()), dtype=float)
             x = _owned(data).ravel()
             off = np.min(np.abs(x[:, None] - legend[None, :]), axis=1) if x.size else x
@@ -166,8 +188,19 @@ def check(geometry: Geometry) -> list[Problem]:
         reserved = standard.RESERVED_FIELDS.get(name)
         if reserved is not None:
             for key, expected in reserved.items():
+                if key == standard.ELEMENTS_KEY:
+                    continue
                 if info.get(key) != expected:
                     add("C8", "error", f"field {name} must have {key} {expected!r}")
+            allowed = reserved[standard.ELEMENTS_KEY]
+            found = _element(data)
+            if found not in allowed:
+                add(
+                    "C8",
+                    "error",
+                    f"field {name} is on {_describe(found)}, but must be a scalar on "
+                    + " or ".join(sorted(_describe(e) for e in allowed)),
+                )
 
     # C9
     for name, (tag, dim) in markers.items():

@@ -65,7 +65,9 @@ def test_c3():
 def test_c4():
     geo = make_cube_geometry(comm)
     geo.markers["LV_ENDO"] = (40, 3)
-    assert ("C4", "error") in codes(check(geo))
+    problems = codes(check(geo))
+    assert ("C4", "error") in problems
+    assert not any(code == "C3" for code, _ in problems)
 
 
 def test_c5():
@@ -122,6 +124,44 @@ def test_c8_value_outside_legend():
 def test_c8_wrong_unit():
     geo = make_cube_geometry(comm)
     geo.additional_data_info["activation_time"] = {"unit": "s"}
+    assert ("C8", "error") in codes(check(geo))
+
+
+def _celltype_on(geo, family, degree):
+    V = dolfinx.fem.functionspace(geo.mesh, (family, degree))
+    u = dolfinx.fem.Function(V, name="celltype")
+    u.x.array[:] = 1.0
+    geo.additional_data["celltype"] = u
+
+
+def test_c8_celltype_on_p2():
+    geo = make_cube_geometry(comm)
+    _celltype_on(geo, "P", 2)
+    assert ("C8", "error") in codes(check(geo))
+
+
+def test_c8_activation_time_on_dg0():
+    geo = make_cube_geometry(comm)
+    V = dolfinx.fem.functionspace(geo.mesh, ("DG", 0))
+    geo.additional_data["activation_time"] = dolfinx.fem.Function(V, name="activation_time")
+    assert ("C8", "error") in codes(check(geo))
+
+
+def test_c8_celltype_on_dg0_is_fine():
+    geo = make_cube_geometry(comm)
+    _celltype_on(geo, "DG", 0)
+    assert not any(p.code == "C8" for p in check(geo))
+
+
+def test_c8_reserved_name_as_meshtags():
+    geo = make_cube_geometry(comm)
+    geo.additional_data["celltype"] = geo.cfun
+    assert ("C8", "error") in codes(check(geo))
+
+
+def test_c8_empty_legend():
+    geo = make_cube_geometry(comm)
+    geo.additional_data_info["celltype"] = {"values": {}}
     assert ("C8", "error") in codes(check(geo))
 
 

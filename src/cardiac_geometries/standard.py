@@ -28,6 +28,12 @@ OLD_FACET_NAMES: dict[str, str] = {
 CELLTYPE_VALUES: dict[str, int] = {"endo": 0, "epi": 1, "mid": 2}
 #: What a reserved field must declare in its info.
 RESERVED_FIELDS: dict[str, dict] = {
-    "celltype": {"values": CELLTYPE_VALUES},
-    "activation_time": {"unit": "ms"},
+    "celltype": {
+        "values": CELLTYPE_VALUES,
+        "elements": {("P", 1, False), ("P", 0, True)},
+    },
+    "activation_time": {"unit": "ms", "elements": {("P", 1, False)}},
 }
+#: The key of :data:`RESERVED_FIELDS` that is about the field's element, not its info. Each
+#: element is ``(family, degree, discontinuous)`` of a scalar field; ``("P", 0, True)`` is DG0.
+ELEMENTS_KEY = "elements"
