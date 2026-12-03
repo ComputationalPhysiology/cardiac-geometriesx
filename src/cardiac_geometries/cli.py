@@ -1,6 +1,7 @@
 import json
 import logging
 import math
+import warnings
 from importlib.metadata import metadata
 from pathlib import Path
 
@@ -10,7 +11,7 @@ import dolfinx
 import rich_click as click
 
 from . import mesh
-from .geometry import DEFAULT_IO_BACKEND, IO_BACKENDS, geometry_path
+from .geometry import DEFAULT_IO_BACKEND, IO_BACKENDS, find_geometry_file, geometry_path
 
 logger = logging.getLogger(__name__)
 
@@ -1769,15 +1770,14 @@ def rotate(
     init_logging(verbose=verbose)
     comm = MPI.COMM_WORLD
 
-    folder = Path(folder)
-    for backend in IO_BACKENDS:
-        path = geometry_path(folder, backend)
-        if path.exists():
-            break
+    path = find_geometry_file(folder)
+    if path is not None:
+        geo = Geometry.from_file(comm=comm, path=path, ghost_mode=ghost_mode)
     else:
-        raise click.ClickException(f"No geometry.h5 or geometry.bp in {folder}")
-
-    geo = Geometry.from_file(comm=comm, path=path, ghost_mode=ghost_mode)
+        # an old folder: mesh.xdmf and the microstructure files
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            geo = Geometry.from_folder(comm=comm, folder=Path(folder), ghost_mode=ghost_mode)
     rotated = geo.rotate(target_normal=target_normal, base_marker=base_marker)
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)

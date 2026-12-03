@@ -481,3 +481,55 @@ def test_generators_call_nothing_deprecated(name, tmp_path):
         res = CliRunner().invoke(getattr(cli, name), [str(out)])
     assert res.exit_code == 0, res.output
     assert (out / "geometry.h5").exists()
+
+
+def test_rotate_cli_reads_an_old_folder_without_a_deprecation_warning(tmp_path):
+    import json
+    import warnings
+
+    from click.testing import CliRunner
+
+    comm = MPI.COMM_WORLD
+    if comm.size > 1:
+        pytest.skip("rotate works in serial.")
+    geo = make_cube_geometry(comm, fibres=False, fields=False)
+    mesh = geo.mesh
+    facets = dolfinx.mesh.locate_entities_boundary(
+        mesh, mesh.topology.dim - 1, lambda x: np.isclose(x[2], 0.0)
+    )
+    ffun = dolfinx.mesh.meshtags(
+        mesh, mesh.topology.dim - 1, np.sort(facets), np.full(len(facets), 7, dtype=np.int32)
+    )
+    markers = {"BASE": [7, 2], "Wall": [1, 3]}
+    # the names the old fallback reads
+    mesh.name = "Mesh"
+    geo.cfun.name = "Cell tags"
+    ffun.name = "Facet tags"
+    old = tmp_path / "old"
+    old.mkdir()
+    utils.save_mesh_to_xdmf(
+        comm=comm, fname=old / "mesh.xdmf", mesh=mesh, ct=geo.cfun, ft=ffun, et=None, vt=None
+    )
+    (old / "markers.json").write_text(json.dumps(markers))
+    (old / "info.json").write_text(json.dumps({"mesh_type": "cube"}))
+    assert not (old / "geometry.h5").exists() and not (old / "geometry.bp").exists()
+
+    out = tmp_path / "rotated"
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*(from_folder|save_folder).*")
+        res = CliRunner().invoke(
+            cg.cli.rotate,
+            [str(old), "-o", str(out), "--target-normal", "0.0", "1.0", "0.0"],
+        )
+    assert res.exit_code == 0, res.output
+    new = Geometry.from_file(comm, out / "geometry.h5")
+    assert new.markers["BASE"] == [7, 2]
+    assert "rotation_matrix" in new.info
+
+
+def test_find_geometry_file(tmp_path):
+    assert geometry.find_geometry_file(tmp_path) is None
+    (tmp_path / "geometry.bp").mkdir()
+    assert geometry.find_geometry_file(tmp_path) == tmp_path / "geometry.bp"
+    (tmp_path / "geometry.h5").touch()
+    assert geometry.find_geometry_file(tmp_path) == tmp_path / "geometry.h5"

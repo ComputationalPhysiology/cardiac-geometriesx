@@ -20,7 +20,7 @@ or using the python API e.g
 geo = cardiac_geometries.mesh.lv_ellipsoid(outdir="lv-mesh", create_fibers=True, fiber_space="P_2")
 ```
 
-The geometry is saved with [`io4dolfinx`](https://github.com/jorgensd/io4dolfinx) to `geometry.h5` using the `h5py` backend. Pass `--io-backend adios2` (or `io_backend="adios2"` in the python API) to instead write `geometry.bp` using the `adios2` backend. `Geometry.from_folder` reads either file.
+The geometry is saved with [`io4dolfinx`](https://github.com/jorgensd/io4dolfinx) to `geometry.h5` using the `h5py` backend. Pass `--io-backend adios2` (or `io_backend="adios2"` in the python API) to instead write `geometry.bp` using the `adios2` backend. `Geometry.from_file` reads either file.
 
 ## Install
 

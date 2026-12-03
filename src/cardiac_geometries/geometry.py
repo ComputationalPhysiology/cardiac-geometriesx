@@ -38,6 +38,15 @@ def geometry_path(folder: str | Path, backend: str = DEFAULT_IO_BACKEND) -> Path
     return Path(folder) / f"geometry{IO_BACKEND_SUFFIXES[check_io_backend(backend)]}"
 
 
+def find_geometry_file(folder: str | Path) -> Path | None:
+    """The geometry file in `folder`: ``geometry.h5``, else ``geometry.bp``, else None."""
+    for backend in ("h5py", "adios2"):
+        path = geometry_path(folder, backend)
+        if path.exists():
+            return path
+    return None
+
+
 def infer_io_backend(path: str | Path) -> str:
     """Infer the io4dolfinx backend from the suffix of `path`: adios2 for ``.bp``,
     h5py for ``.h5``/``.hdf5``, and :data:`DEFAULT_IO_BACKEND` for any other suffix."""
@@ -653,11 +662,10 @@ class Geometry:
         if not folder.exists():
             raise ValueError(f"Folder {folder} does not exist")
 
-        for backend in IO_BACKENDS:
-            path = geometry_path(folder, backend)
-            if path.exists():
-                logger.debug(f"Reading geometry from {path.name}")
-                return cls.from_file(comm=comm, path=path, ghost_mode=ghost_mode, backend=backend)
+        path = find_geometry_file(folder)
+        if path is not None:
+            logger.debug(f"Reading geometry from {path.name}")
+            return cls.from_file(comm=comm, path=path, ghost_mode=ghost_mode)
 
         logger.warning(
             "geometry.bp/geometry.h5 not found, reading mesh and microstructure separately. "

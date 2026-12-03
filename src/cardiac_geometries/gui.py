@@ -43,11 +43,10 @@ def load_geometry(folder: str):
     comm = mpi4py.MPI.COMM_WORLD
     try:
         geometry = cardiac_geometries.geometry
-        for backend in geometry.IO_BACKENDS:
-            path = geometry.geometry_path(folder, backend)
-            if path.exists():
-                return geometry.Geometry.from_file(comm, path)
-        raise FileNotFoundError(f"No geometry.h5 or geometry.bp in {folder}")
+        path = geometry.find_geometry_file(folder)
+        if path is None:
+            raise FileNotFoundError(f"No geometry.h5 or geometry.bp in {folder}")
+        return geometry.Geometry.from_file(comm, path)
     except Exception as e:
         st.error(f"Error loading geometry: {e}")
         return None
