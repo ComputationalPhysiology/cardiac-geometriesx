@@ -69,12 +69,12 @@ and JSON files beside it (`markers_<stem>.json`, `microstructure_<stem>.json` an
 - `Geometry.save` always writes format 1. It deletes the old JSON files of the same stem, which
   would describe another file.
 - `Geometry.save_folder` and `Geometry.from_folder` are deprecated. Use `save` and `from_file`.
-- `geox convert` turns a format-0 geometry into format 1 ([below](#convert)).
+- `geox convert` turns a format-0 geometry into format 1 ([below](geometry-file-convert)).
 
 The generators record their unit: millimetres for `lv_ellipsoid`, `lv_ellipsoid_2D`, `slab`,
 `slab_dolfinx` and the cylinders, centimetres for `biv_ellipsoid`, and millimetres for `ukb`.
 The deprecated `slab_in_bath` takes `unit=` and has no default. `from_volume` requires `unit=`. A generator writes `geometry.h5` (or `geometry.bp` with
-`--io-backend adios2`) and no visualisation files; see [`export`](#export) for those.
+`--io-backend adios2`) and no visualisation files; see [`export`](geometry-file-export) for those.
 
 ## What the file must hold
 
@@ -137,7 +137,7 @@ so as not to shadow the standard library's module) and `compute_celltype`/`add_c
 | Command | What it does |
 |---|---|
 | `geox <generator> OUTDIR ...` (`lv-ellipsoid`, `biv-ellipsoid`, `slab`, `ukb`, ...) | Writes `OUTDIR/geometry.h5` in format 1, with the unit. Then it exports into `OUTDIR/viz/`, unless `--no-export` is given. Without pyvista, or on more than one rank, it warns instead |
-| `geox from-volume OUTDIR VOLUME ...` | A geometry from a tetrahedral volume, with cell regions, fibres and fields read from it ([below](#from-volume)) |
+| `geox from-volume OUTDIR VOLUME ...` | A geometry from a tetrahedral volume, with cell regions, fibres and fields read from it ([below](geometry-file-from-volume)) |
 | `geox convert SOURCE OUT.h5 --mapping MAPPING.toml` | An existing geometry, a file of any format or an old folder, into one format-1 file |
 | `geox celltype FILE [--endo 0.3] [--epi 0.3] [--space P_1]` | Computes `celltype` and writes it into the file |
 | `geox inspect FILE [--json]` | Prints what the file holds, then the result of `check` |
@@ -192,6 +192,7 @@ Errors make the file non-conforming; warnings do not. `check` prints the errors 
 
 A geometry with no tags, fibres or fields, only a mesh and a unit, passes `check`.
 
+(geometry-file-export)=
 ### export
 
 `geox export` writes VTU files that ParaView opens without extra readers. It needs pyvista (the
@@ -206,6 +207,7 @@ A geometry with no tags, fibres or fields, only a mesh and a unit, passes `check
   ParaView's glyphs;
 - `markers.json`: the legend of the tags, since ParaView shows them as numbers.
 
+(geometry-file-convert)=
 ### convert
 
 `geox convert SOURCE OUT.h5 --mapping MAPPING.toml` reads a geometry, a file of any format or an
@@ -272,6 +274,7 @@ replaces the field.
 Note that beat's own `expand_layer` and `expand_layer_biv` number the layers differently (mid 0,
 endo 1, epi 2).
 
+(geometry-file-from-volume)=
 ### from-volume
 
 `from_volume` (and `geox from-volume`) reads a tetrahedral volume that pyvista reads (VTU, VTK,
