@@ -130,7 +130,11 @@ def test_script_no_fibers(script, tmp_path: Path):
     comm = MPI.COMM_WORLD
     path = comm.bcast(tmp_path, root=0)
 
-    res = runner.invoke(script, [path.as_posix()])
+    if script is cli.slab_in_bath:
+        with pytest.warns(DeprecationWarning, match="slab_in_bath"):
+            res = runner.invoke(script, [path.as_posix()])
+    else:
+        res = runner.invoke(script, [path.as_posix()])
     assert res.exit_code == 0
     assert path.is_dir()
 

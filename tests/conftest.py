@@ -9,8 +9,9 @@ from mpi4py import MPI
 import dolfinx
 import io4dolfinx
 import numpy as np
+import pytest
 
-from cardiac_geometries import utils
+from cardiac_geometries import labelled, utils
 from cardiac_geometries.geometry import Geometry, infer_io_backend
 
 CELLTYPE_VALUES = {"endo": 0, "epi": 1, "mid": 2}
@@ -142,3 +143,51 @@ def write_format0(path: Path, geometry: Geometry) -> None:
                 json.dumps(content, indent=4, default=utils.json_serial)
             )
     mesh.comm.barrier()
+
+
+def make_shell(path):
+    """A tetrahedral shell written as volume.vtu and one .ply per surface (rank 0), with pyvista."""
+    import gmsh
+    import pyvista
+
+    gmsh.initialize()
+    gmsh.option.setNumber("General.Terminal", 0)
+    gmsh.model.add("shell")
+    outer = gmsh.model.occ.addSphere(0, 0, 0, 2.0)
+    inner = gmsh.model.occ.addSphere(0, 0, 0, 1.0)
+    shell, _ = gmsh.model.occ.cut([(3, outer)], [(3, inner)])
+    top = gmsh.model.occ.addBox(-3, -3, 0.5, 6, 6, 3)
+    gmsh.model.occ.cut(shell, [(3, top)])
+    gmsh.model.occ.synchronize()
+    gmsh.option.setNumber("Mesh.CharacteristicLengthMax", 0.35)
+    gmsh.model.mesh.generate(3)
+    tags, coords, _ = gmsh.model.mesh.getNodes()
+    points = coords.reshape(-1, 3)
+    index = np.empty(int(tags.max()) + 1, dtype=np.int64)
+    index[tags.astype(np.int64)] = np.arange(len(tags))
+    _, nodes = gmsh.model.mesh.getElementsByType(4)
+    gmsh.finalize()
+    tets = index[nodes.astype(np.int64)].reshape(-1, 4)
+    grid = pyvista.UnstructuredGrid({pyvista.CellType.TETRA: tets}, points)
+    grid.point_data["height"] = points[:, 2]
+    grid.save(path / "volume.vtu")
+    faces = labelled.boundary_faces(tets)
+    centre = points[faces].mean(axis=1)
+    radius = np.linalg.norm(centre, axis=1)
+    names = np.where(
+        np.isclose(centre[:, 2], 0.5, atol=1e-8),
+        "BASE",
+        np.where(radius < 1.5, "LV_ENDO", "EPI"),
+    )
+    files = {}
+    for name in ("LV_ENDO", "EPI", "BASE"):
+        files[name] = path / f"{name.lower()}.ply"
+        pyvista.PolyData.from_regular_faces(points, faces[names == name]).save(files[name])
+    return path / "volume.vtu", files, {n: int(np.sum(names == n)) for n in files}
+
+
+@pytest.fixture(scope="module")
+def shell(tmp_path_factory):
+    path = MPI.COMM_WORLD.bcast(tmp_path_factory.mktemp("shell"), root=0)
+    result = make_shell(path) if MPI.COMM_WORLD.rank == 0 else None
+    return MPI.COMM_WORLD.bcast(result, root=0)

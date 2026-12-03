@@ -4,6 +4,7 @@ import datetime
 import json
 import math
 import typing
+import warnings
 from importlib.metadata import metadata
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from structlog import get_logger
 
 from . import utils
 from .geometry import DEFAULT_IO_BACKEND, Geometry, geometry_path, save_geometry
+from .metadata import UNITS
 
 meta = metadata("cardiac-geometriesx")
 __version__ = meta["Version"]
@@ -155,6 +157,12 @@ REUSE_KEYS = (
     "use_burns",
     "score",
 )
+
+
+def _check_unit(unit: str | None) -> None:
+    """Raise `ValueError` for a unit that is given and not one of :data:`UNITS`."""
+    if unit is not None and unit not in UNITS:
+        raise ValueError(f"unit must be one of {', '.join(UNITS)}, got {unit!r}")
 
 
 def _check_reuse(outdir: Path, expected: dict, aha: bool, comm: MPI.Comm) -> None:
@@ -456,6 +464,7 @@ def ukb(
     with dolfinx.common.Timer(TIMER_READ_MESH):
         gmsh_geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode)
     info = {
+        "unit": "mm",
         "mode": mode,
         "std": std,
         "case": case,
@@ -518,6 +527,7 @@ def ukb(
                     vtx.write(0.0)
 
         save_geometry(
+            unit="mm",
             path=geometry_path(outdir, io_backend),
             mesh=gmsh_geometry.mesh,
             markers=markers,
@@ -538,6 +548,7 @@ def ukb(
     # geo = Geometry.from_folder(comm=comm, folder=outdir, ghost_mode=ghost_mode)
     # return geo
     return Geometry(
+        unit="mm",
         mesh=gmsh_geometry.mesh,
         markers=markers,
         cfun=cfun,
@@ -573,6 +584,7 @@ def biv_ellipsoid(
     order: int = 1,
     comm: MPI.Comm = MPI.COMM_WORLD,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
+    unit: str = "cm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> Geometry:
     """Create BiV ellipsoidal geometry
@@ -625,9 +637,11 @@ def biv_ellipsoid(
         A Geometry with the mesh, markers, markers functions and fibers.
 
     """
+    _check_unit(unit)
     outdir = Path(outdir)
     mesh_name = outdir / "biv_ellipsoid.msh"
     info = {
+        "unit": unit,
         "char_length": char_length,
         "base_cut_z": base_cut_z,
         "box_size": box_size,
@@ -712,6 +726,7 @@ def biv_ellipsoid(
         fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
 
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=geometry.mesh,
         info=info,
@@ -726,6 +741,7 @@ def biv_ellipsoid(
     )
 
     return Geometry(
+        unit=unit,
         mesh=geometry.mesh,
         markers=geometry.markers,
         cfun=geometry.cfun,
@@ -760,6 +776,7 @@ def lv_ellipsoid(
     order: int = 1,
     comm: MPI.Comm = MPI.COMM_WORLD,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> Geometry:
     """Create an LV ellipsoidal geometry
@@ -817,10 +834,12 @@ def lv_ellipsoid(
         A Geometry with the mesh, markers, markers functions and fibers.
 
     """
+    _check_unit(unit)
 
     outdir = Path(outdir)
     mesh_name = outdir / "lv_ellipsoid.msh"
     info = {
+        "unit": unit,
         "r_short_endo": r_short_endo,
         "r_short_epi": r_short_epi,
         "r_long_endo": r_long_endo,
@@ -944,6 +963,7 @@ def lv_ellipsoid(
     assert n0 is None or isinstance(n0, dolfinx.fem.Function)
 
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=geometry.mesh,
         markers=markers,
@@ -957,6 +977,7 @@ def lv_ellipsoid(
         n0=n0,
     )
     return Geometry(
+        unit=unit,
         mesh=geometry.mesh,
         markers=geometry.markers,
         cfun=cfun,
@@ -989,6 +1010,7 @@ def lv_ellipsoid_2D(
     order: int = 1,
     comm: MPI.Comm = MPI.COMM_WORLD,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> Geometry:
     """Create the meridian of an LV ellipsoid, for axisymmetric problems
@@ -1056,6 +1078,7 @@ def lv_ellipsoid_2D(
         A Geometry with the mesh, markers, markers functions and fibers.
 
     """
+    _check_unit(unit)
 
     for name, mu in [
         ("mu_apex_endo", mu_apex_endo),
@@ -1071,6 +1094,7 @@ def lv_ellipsoid_2D(
     outdir = Path(outdir)
     mesh_name = outdir / "lv_ellipsoid_2D.msh"
     info = {
+        "unit": unit,
         "r_short_endo": r_short_endo,
         "r_short_epi": r_short_epi,
         "r_long_endo": r_long_endo,
@@ -1144,6 +1168,7 @@ def lv_ellipsoid_2D(
         f0, s0, n0 = system.f0, system.s0, system.n0
 
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=geometry.mesh,
         markers=geometry.markers,
@@ -1156,6 +1181,7 @@ def lv_ellipsoid_2D(
         n0=n0,
     )
     return Geometry(
+        unit=unit,
         mesh=geometry.mesh,
         markers=geometry.markers,
         cfun=geometry.cfun,
@@ -1176,8 +1202,10 @@ def slab_dolfinx(
     lz: float = 3.0,
     dx: float = 1.0,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> utils.GMshGeometry:
+    _check_unit(unit)
     mesh = dolfinx.mesh.create_box(
         comm,
         [[0.0, 0.0, 0.0], [lx, ly, lz]],
@@ -1230,6 +1258,7 @@ def slab_dolfinx(
         xdmf.write_meshtags(ft, mesh.geometry)
 
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=mesh,
         markers=markers,
@@ -1264,6 +1293,7 @@ def slab(
     order: int = 1,
     comm: MPI.Comm = MPI.COMM_WORLD,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> Geometry:
     """Create slab geometry
@@ -1309,12 +1339,14 @@ def slab(
         A Geometry with the mesh, markers, markers functions and fibers.
 
     """
+    _check_unit(unit)
     if use_dolfinx and order != 1:
         raise ValueError("Meshes of higher order are only supported with gmsh (use_dolfinx=False)")
 
     outdir = Path(outdir)
     mesh_name = outdir / "slab.msh"
     info = {
+        "unit": unit,
         "Lx": lx,
         "Ly": ly,
         "Lz": lz,
@@ -1388,6 +1420,7 @@ def slab(
         fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
 
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=geometry.mesh,
         markers=geometry.markers,
@@ -1400,6 +1433,7 @@ def slab(
         n0=fibers.get("n0", None),
     )
     return Geometry(
+        unit=unit,
         mesh=geometry.mesh,
         markers=geometry.markers,
         cfun=geometry.cfun,
@@ -1426,6 +1460,7 @@ def slab_in_bath(
     order: int = 1,
     comm: MPI.Comm = MPI.COMM_WORLD,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
+    unit: str | None = None,
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> Geometry:
     """Create slab geometry
@@ -1467,10 +1502,15 @@ def slab_in_bath(
         A Geometry with the mesh, markers, markers functions and fibers.
 
     """
+    warnings.warn(
+        "slab_in_bath is deprecated and will be removed", DeprecationWarning, stacklevel=2
+    )
+    _check_unit(unit)
 
     outdir = Path(outdir)
     mesh_name = outdir / "slab_in_bath.msh"
     info = {
+        "unit": unit,
         "lx": lx,
         "ly": ly,
         "lz": lz,
@@ -1516,6 +1556,7 @@ def slab_in_bath(
     comm.barrier()
 
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=geometry.mesh,
         markers=geometry.markers,
@@ -1526,6 +1567,7 @@ def slab_in_bath(
         vfun=geometry.vfun,
     )
     return Geometry(
+        unit=unit,
         mesh=geometry.mesh,
         markers=geometry.markers,
         cfun=geometry.cfun,
@@ -1553,6 +1595,7 @@ def cylinder(
     order: int = 1,
     comm: MPI.Comm = MPI.COMM_WORLD,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> Geometry:
     """Create a cylindrical geometry
@@ -1602,10 +1645,12 @@ def cylinder(
         A Geometry with the mesh, markers, markers functions and fibers.
 
     """
+    _check_unit(unit)
 
     outdir = Path(outdir)
     mesh_name = outdir / "cylinder.msh"
     info = {
+        "unit": unit,
         "r_inner": r_inner,
         "r_outer": r_outer,
         "height": height,
@@ -1669,6 +1714,7 @@ def cylinder(
         fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
 
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=geometry.mesh,
         markers=geometry.markers,
@@ -1682,6 +1728,7 @@ def cylinder(
     )
 
     return Geometry(
+        unit=unit,
         mesh=geometry.mesh,
         markers=geometry.markers,
         cfun=geometry.cfun,
@@ -1711,6 +1758,7 @@ def cylinder_elliptical(
     verbose: bool = False,
     order: int = 1,
     comm: MPI.Comm = MPI.COMM_WORLD,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> Geometry:
     """Create a cylindrical geometry
@@ -1758,10 +1806,12 @@ def cylinder_elliptical(
         A Geometry with the mesh, markers, markers functions and fibers.
 
     """
+    _check_unit(unit)
 
     outdir = Path(outdir)
     mesh_name = outdir / "cylinder.msh"
     info = {
+        "unit": unit,
         "r_inner_x": r_inner_x,
         "r_inner_y": r_inner_y,
         "r_outer_x": r_outer_x,
@@ -1827,6 +1877,7 @@ def cylinder_elliptical(
         fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
 
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=geometry.mesh,
         markers=geometry.markers,
@@ -1862,6 +1913,7 @@ def cylinder_racetrack(
     order: int = 1,
     comm: MPI.Comm = MPI.COMM_WORLD,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> Geometry:
     """Create a racetrack-shaped thick cylindrical shell mesh using GMSH.
@@ -1918,10 +1970,12 @@ def cylinder_racetrack(
         A Geometry with the mesh, markers, markers functions and fibers.
 
     """
+    _check_unit(unit)
 
     outdir = Path(outdir)
     mesh_name = outdir / "cylinder_racetrack.msh"
     info = {
+        "unit": unit,
         "r_inner": r_inner,
         "r_outer": r_outer,
         "height": height,
@@ -1990,6 +2044,7 @@ def cylinder_racetrack(
         fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
 
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=geometry.mesh,
         markers=geometry.markers,
@@ -2003,6 +2058,7 @@ def cylinder_racetrack(
     )
 
     return Geometry(
+        unit=unit,
         mesh=geometry.mesh,
         markers=geometry.markers,
         cfun=geometry.cfun,
@@ -2036,6 +2092,7 @@ def cylinder_D_shaped(
     order: int = 1,
     comm: MPI.Comm = MPI.COMM_WORLD,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> Geometry:
     """Create a D-shaped thick cylindrical shell mesh using GMSH.
@@ -2096,10 +2153,12 @@ def cylinder_D_shaped(
         A Geometry with the mesh, markers, markers functions and fibers.
 
     """
+    _check_unit(unit)
 
     outdir = Path(outdir)
     mesh_name = outdir / "cylinder_D_shaped.msh"
     info = {
+        "unit": unit,
         "r_inner": r_inner,
         "r_outer": r_outer,
         "height": height,
@@ -2187,6 +2246,7 @@ def cylinder_D_shaped(
         fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
 
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=geometry.mesh,
         markers=geometry.markers,
@@ -2200,6 +2260,7 @@ def cylinder_D_shaped(
     )
 
     return Geometry(
+        unit=unit,
         mesh=geometry.mesh,
         markers=geometry.markers,
         cfun=geometry.cfun,
@@ -2250,6 +2311,7 @@ def from_volume(
     fiber_space: str = "P_1",
     fiber_angle_endo: float = 60.0,
     fiber_angle_epi: float = -60.0,
+    unit: str | None = None,
     io_backend: str = DEFAULT_IO_BACKEND,
     petsc_options: dict | None = None,
 ) -> Geometry:
@@ -2302,6 +2364,9 @@ def from_volume(
 
     The stages are timed with the dolfinx timers in ``FROM_VOLUME_TIMERS``.
     """
+    if unit is None:
+        raise ValueError(f"from_volume needs unit= (one of {', '.join(UNITS)})")
+    _check_unit(unit)
     import io4dolfinx
 
     from .labelled import check_labels, label_facets, marker_ids
@@ -2378,6 +2443,7 @@ def from_volume(
     )
     ffun.name, cfun.name = "Facet tags", "Cell tags"
     info = {
+        "unit": unit,
         "mesh_type": "from_volume",
         "volume": str(volume),
         "rule_data": list(rule_data or []),
@@ -2421,6 +2487,7 @@ def from_volume(
 
     with dolfinx.common.Timer(TIMER_SAVE):
         save_geometry(
+            unit=unit,
             path=geometry_path(outdir, io_backend),
             mesh=mesh,
             markers=markers,
@@ -2434,6 +2501,7 @@ def from_volume(
             n0=fibers.get("n0", None),
         )
     return Geometry(
+        unit=unit,
         mesh=mesh,
         markers=markers,
         cfun=cfun,

@@ -12,6 +12,7 @@ import rich_click as click
 
 from . import mesh
 from .geometry import DEFAULT_IO_BACKEND, IO_BACKENDS, find_geometry_file, geometry_path
+from .metadata import UNITS
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,18 @@ io_backend_option = click.option(
     ),
     show_default=True,
 )
+
+
+def unit_option(default: str | None = None, required: bool = False):
+    """The ``--unit`` option: the unit of the geometry's coordinates."""
+    return click.option(
+        "--unit",
+        default=default,
+        required=required,
+        type=click.Choice(UNITS),
+        help="The unit of the coordinates of the geometry",
+        show_default=default is not None,
+    )
 
 
 @click.group()
@@ -309,6 +322,7 @@ def ukb(
     show_default=True,
 )
 @click.option("--fiber-space", default="P_1", type=str, help="Fiber space", show_default=True)
+@unit_option(required=True)
 @io_backend_option
 def from_volume(
     outdir: str,
@@ -319,6 +333,7 @@ def from_volume(
     create_fibers: bool = False,
     fiber_method: str = "ldrb",
     fiber_space: str = "P_1",
+    unit: str | None = None,
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     parsed = {}
@@ -336,6 +351,7 @@ def from_volume(
         create_fibers=create_fibers,
         fiber_method=fiber_method,
         fiber_space=fiber_space,
+        unit=unit,
         io_backend=io_backend,
     )
 
@@ -475,6 +491,7 @@ def from_volume(
     help="Order of the mesh elements",
     show_default=True,
 )
+@unit_option("mm")
 @io_backend_option
 def lv_ellipsoid(
     outdir: Path,
@@ -495,6 +512,7 @@ def lv_ellipsoid(
     dmu_factor: float = 1 / 4,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     order: int = 1,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     outdir = Path(outdir)
@@ -519,6 +537,7 @@ def lv_ellipsoid(
         dmu_factor=dmu_factor,
         ghost_mode=ghost_mode,
         order=order,
+        unit=unit,
         io_backend=io_backend,
     )
 
@@ -643,6 +662,7 @@ def lv_ellipsoid(
     help="Order of the mesh elements",
     show_default=True,
 )
+@unit_option("mm")
 @io_backend_option
 def lv_ellipsoid_2D(
     outdir: Path,
@@ -661,6 +681,7 @@ def lv_ellipsoid_2D(
     fiber_space: str = "P_1",
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     order: int = 1,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     outdir = Path(outdir)
@@ -683,6 +704,7 @@ def lv_ellipsoid_2D(
         fiber_space=fiber_space,
         ghost_mode=ghost_mode,
         order=order,
+        unit=unit,
         io_backend=io_backend,
     )
 
@@ -835,6 +857,7 @@ def lv_ellipsoid_2D(
     help="Order of the mesh elements",
     show_default=True,
 )
+@unit_option("cm")
 @io_backend_option
 def biv_ellipsoid(
     outdir: Path,
@@ -857,6 +880,7 @@ def biv_ellipsoid(
     verbose: bool = False,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     order: int = 1,
+    unit: str = "cm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     init_logging(verbose=verbose)
@@ -884,6 +908,7 @@ def biv_ellipsoid(
         verbose=verbose,
         ghost_mode=ghost_mode,
         order=order,
+        unit=unit,
         io_backend=io_backend,
     )
 
@@ -973,6 +998,7 @@ def biv_ellipsoid(
     help="Order of the mesh elements",
     show_default=True,
 )
+@unit_option("mm")
 @io_backend_option
 def slab(
     outdir: Path,
@@ -986,6 +1012,7 @@ def slab(
     fiber_space: str = "P_1",
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     order: int = 1,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     outdir = Path(outdir)
@@ -1003,6 +1030,7 @@ def slab(
         fiber_space=fiber_space,
         ghost_mode=ghost_mode,
         order=order,
+        unit=unit,
         io_backend=io_backend,
     )
 
@@ -1085,6 +1113,7 @@ def slab(
     help="Order of the mesh elements",
     show_default=True,
 )
+@unit_option()
 @io_backend_option
 def slab_in_bath(
     outdir: Path,
@@ -1097,6 +1126,7 @@ def slab_in_bath(
     dx: float = 0.01,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     order: int = 1,
+    unit: str | None = None,
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     outdir = Path(outdir)
@@ -1113,6 +1143,7 @@ def slab_in_bath(
         dx=dx,
         ghost_mode=ghost_mode,
         order=order,
+        unit=unit,
         io_backend=io_backend,
     )
 
@@ -1216,6 +1247,7 @@ def slab_in_bath(
     help="Order of the mesh elements",
     show_default=True,
 )
+@unit_option("mm")
 @io_backend_option
 def cylinder(
     outdir: Path,
@@ -1231,6 +1263,7 @@ def cylinder(
     fiber_space: str = "P_1",
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     order: int = 1,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     outdir = Path(outdir)
@@ -1250,6 +1283,7 @@ def cylinder(
         fiber_space=fiber_space,
         ghost_mode=ghost_mode,
         order=order,
+        unit=unit,
         io_backend=io_backend,
     )
 
@@ -1343,6 +1377,7 @@ def cylinder(
     help="Order of the mesh elements",
     show_default=True,
 )
+@unit_option("mm")
 @io_backend_option
 def cylinder_elliptical(
     outdir: Path,
@@ -1357,6 +1392,7 @@ def cylinder_elliptical(
     fiber_angle_epi: float = +60,
     fiber_space: str = "P_1",
     order: int = 1,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     outdir = Path(outdir)
@@ -1375,6 +1411,7 @@ def cylinder_elliptical(
         fiber_angle_epi=fiber_angle_epi,
         fiber_space=fiber_space,
         order=order,
+        unit=unit,
         io_backend=io_backend,
     )
 
@@ -1485,6 +1522,7 @@ def cylinder_elliptical(
     help="Order of the mesh elements",
     show_default=True,
 )
+@unit_option("mm")
 @io_backend_option
 def cylinder_racetrack(
     outdir: Path,
@@ -1501,6 +1539,7 @@ def cylinder_racetrack(
     fillet_radius: float | None = None,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     order: int = 1,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     outdir = Path(outdir)
@@ -1521,6 +1560,7 @@ def cylinder_racetrack(
         ghost_mode=ghost_mode,
         fillet_radius=fillet_radius,
         order=order,
+        unit=unit,
         io_backend=io_backend,
     )
 
@@ -1645,6 +1685,7 @@ def cylinder_racetrack(
     help="Order of the mesh elements",
     show_default=True,
 )
+@unit_option("mm")
 @io_backend_option
 def cylinder_D_shaped(
     outdir: Path,
@@ -1663,6 +1704,7 @@ def cylinder_D_shaped(
     fillet_radius: float | None = None,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     order: int = 1,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     outdir = Path(outdir)
@@ -1685,6 +1727,7 @@ def cylinder_D_shaped(
         ghost_mode=ghost_mode,
         fillet_radius=fillet_radius,
         order=order,
+        unit=unit,
         io_backend=io_backend,
     )
 

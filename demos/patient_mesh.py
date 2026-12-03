@@ -67,6 +67,7 @@ geo = cg.mesh.from_volume(
     outdir / "geometry",
     outdir / "volume.vtu",
     surfaces={name: outdir / f"{name.lower()}.ply" for name in ("LV_ENDO", "EPI", "BASE")},
+    unit="mm",
     create_fibers=True,
     fiber_space="P_1",
 )
@@ -77,7 +78,7 @@ print(geo.markers)
 # ```
 # geo from-volume patient_mesh/geometry patient_mesh/volume.vtu \
 #     --surface LV_ENDO=patient_mesh/lv_endo.ply --surface EPI=patient_mesh/epi.ply \
-#     --surface BASE=patient_mesh/base.ply --create-fibers
+#     --surface BASE=patient_mesh/base.ply --unit mm --create-fibers
 # ```
 #
 # A mesh in other units can be scaled with `scale` (`--scale`), e.g. `scale=1e-3` from micrometres to
