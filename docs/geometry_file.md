@@ -61,20 +61,25 @@ schematically, the file stores the arrays of `cardiac_geometries.utils.element2a
 ### Formats 0 and 1
 
 Files written before format 1 are **format 0**: an io4dolfinx file with no `metadata` attribute,
-and JSON files beside it (`markers_<stem>.json`, `microstructure_<stem>.json` and
-`additional_data_<stem>.json`, and `info.json` in a generator's folder).
+and JSON files beside it (`markers_<stem>.json`, `info_<stem>.json`,
+`microstructure_<stem>.json` and `additional_data_<stem>.json`). An old generator's folder also
+holds an `info.json`.
 
-- `Geometry.from_file` reads both. For format 0 it reads the JSON files beside the file. Such a
-  geometry has no unit, and `check` reports that (C1 and C2).
-- `Geometry.save` always writes format 1. It deletes the old JSON files of the same stem, which
-  would describe another file.
+- `Geometry.from_file` reads both. For format 0 it reads those of the four JSON files that exist. Such a
+  geometry has no unit, and `check` reports that (C1 and C2). A folder's `info.json` is not read
+  by `from_file`: only `convert` reads it, and merges it into the converted file's
+  `info["source_info"]`.
+- `Geometry.save` always writes format 1. It deletes the four old JSON files of the same stem
+  (`markers_<stem>.json`, `info_<stem>.json`, `microstructure_<stem>.json` and
+  `additional_data_<stem>.json`), which would describe another file.
 - `Geometry.save_folder` and `Geometry.from_folder` are deprecated. Use `save` and `from_file`.
 - `geox convert` turns a format-0 geometry into format 1 ([below](geometry-file-convert)).
 
 The generators record their unit: millimetres for `lv_ellipsoid`, `lv_ellipsoid_2D`, `slab`,
 `slab_dolfinx` and the cylinders, centimetres for `biv_ellipsoid`, and millimetres for `ukb`.
-The deprecated `slab_in_bath` takes `unit=` and has no default. `from_volume` requires `unit=`. A generator writes `geometry.h5` (or `geometry.bp` with
-`--io-backend adios2`) and no visualisation files; see [`export`](geometry-file-export) for those.
+The deprecated `slab_in_bath` takes `unit=` and has no default. `from_volume` requires `unit=`.
+A generator writes `geometry.h5` (or `geometry.bp` with `--io-backend adios2`) and no
+visualisation files; see [`export`](geometry-file-export) for those.
 
 ## What the file must hold
 
