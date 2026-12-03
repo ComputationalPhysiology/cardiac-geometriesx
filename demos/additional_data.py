@@ -206,7 +206,7 @@ else:
 #
 # We now bundle our custom fields into a dictionary and pass it to `save_geometry`.
 # This function serializes the mesh, standard markers, standard fibers, *and* our additional data
-# into a consistent folder structure (using HDF5/XDMF for mesh tags and ADIOS2 for functions).
+# into one file, `geometry.h5`, which also holds the markers and the elements of the fields.
 
 additional_data = {
     "aha_segments": aha_mt,  # MeshTags
@@ -214,11 +214,11 @@ additional_data = {
     "l0": l0,                # Function
 }
 
-# Overwrite the existing geometry.bp folder to include the new data
-# Note: We use the existing mesh/markers to ensure consistency and delete the old data first
-shutil.rmtree(geodir / "geometry.bp")
+# Overwrite the existing geometry.h5 file to include the new data. `save_geometry` deletes the
+# old file first.
+# Note: We use the existing mesh/markers to ensure consistency
 cg.geometry.save_geometry(
-    path=geodir / "geometry.bp",
+    path=geodir / "geometry.h5",
     mesh=geo.mesh,
     ffun=geo.ffun,
     markers=geo.markers,

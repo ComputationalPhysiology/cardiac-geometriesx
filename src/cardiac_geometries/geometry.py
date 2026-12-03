@@ -2,6 +2,7 @@ import json
 import logging
 import shutil
 from dataclasses import dataclass, field
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
@@ -146,7 +147,9 @@ def save_geometry(
     The file holds the mesh, the tags, the fibres, `additional_data` and, written last, the
     metadata (:mod:`cardiac_geometries.metadata`): `markers`, the fibres' elements, the type and
     element of each entry of `additional_data` with its `additional_data_info`, `info`, `unit`
-    and the format. Nothing is written beside the file.
+    and the format. Nothing is written beside the file. The metadata's copy of `info` records
+    the version of cardiac-geometriesx that wrote the file as ``cardiac_geometry_version``,
+    replacing any earlier value; `info` itself is not changed.
 
     Deleted first, on rank 0: any file at `path`, the geometry file of the same stem written
     with the other backend, and the JSON files that a format-0 file of the same stem kept
@@ -228,7 +231,8 @@ def save_geometry(
             "markers": markers or {},
             "microstructure": microstructure,
             "additional_data": additional_data_attributes,
-            "info": info or {},
+            # The version that wrote the file, which a reader of a later format names
+            "info": {**(info or {}), "cardiac_geometry_version": version("cardiac-geometriesx")},
         },
         backend,
     )

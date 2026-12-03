@@ -191,6 +191,6 @@ print(f"Degree of the Laplace solutions: {system.lv.function_space.element.basix
 #
 # ```{note}
 # XDMF does not support meshes of order higher than 2, so for these meshes the file `mesh.xdmf`
-# is not written. The geometry is always saved to `geometry.bp`, which is what
-# `Geometry.from_folder` reads.
+# is not written. The geometry is always saved to `geometry.h5` (or `geometry.bp` with the
+# adios2 backend), which is what `Geometry.from_folder` reads.
 # ```

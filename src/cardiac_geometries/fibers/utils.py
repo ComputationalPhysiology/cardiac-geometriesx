@@ -27,6 +27,13 @@ def save_microstructure(
     checkpoint: bool = True,
     backend: str | None = None,
 ) -> None:
+    """Save the fibres `functions` (``f0``, ``s0`` and ``n0``, in that order).
+
+    With `viz`, they are written for visualisation beside `path`. With `checkpoint`, they are
+    written into the io4dolfinx file `path`, and their elements are recorded: in the file's
+    metadata if it has format-1 metadata (:mod:`cardiac_geometries.metadata`), which they join,
+    or else in ``microstructure_<stem>.json`` beside it (format 0).
+    """
     if len(functions) == 0:
         return
     # Save for paraview visualization
@@ -62,15 +69,27 @@ def save_microstructure(
 
     if checkpoint:
         from ..geometry import infer_io_backend, microstructure_path
+        from ..metadata import read_metadata, write_metadata
 
+        comm = mesh.comm
+        path = Path(path)
         backend = backend or infer_io_backend(path)
-        attributes = {f.name: element2array(f.ufl_element()) for f in functions}
-        if mesh.comm.rank == 0:
-            microstructure_path(path).write_text(
-                json.dumps(attributes, indent=4, default=json_serial)
-            )
-        for name, u in zip(("f0", "s0", "n0"), functions):
+        named = dict(zip(("f0", "s0", "n0"), functions))
+        # Keyed by the names the functions are written under, which from_file reads
+        elements = {name: element2array(u.ufl_element()) for name, u in named.items()}
+        exists = comm.bcast(path.exists() if comm.rank == 0 else None, root=0)
+        document = read_metadata(path, comm, backend) if exists else None
+        for name, u in named.items():
             io4dolfinx.write_function(u=u, filename=path, name=name, backend=backend)
+        if document is not None:
+            # A format-1 file: from_file reads the fibres from its metadata, never a sidecar
+            document["microstructure"].update(elements)
+            write_metadata(path, comm, document, backend)
+        elif comm.rank == 0:
+            microstructure_path(path).write_text(
+                json.dumps(elements, indent=4, default=json_serial)
+            )
+        comm.barrier()
 
 
 def normalize(u):

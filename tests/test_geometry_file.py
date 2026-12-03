@@ -1,6 +1,8 @@
+import dataclasses
 import os
 import shutil
 from pathlib import Path
+from typing import Any
 
 from mpi4py import MPI
 
@@ -18,7 +20,8 @@ from conftest import (
 
 import cardiac_geometries as cg
 from cardiac_geometries import geometry, metadata, utils
-from cardiac_geometries.geometry import Geometry
+from cardiac_geometries.fibers.utils import save_microstructure
+from cardiac_geometries.geometry import Geometry, save_geometry
 from cardiac_geometries.metadata import FormatError
 
 BACKENDS = pytest.mark.parametrize(
@@ -34,14 +37,47 @@ ADIOS2_TIME_NAME = pytest.mark.xfail(
         "activation_time is listed as 'activation' and reading it raises KeyError"
     ),
 )
-#: For the tests that read ``activation_time`` back
-BACKENDS_READING_ACTIVATION_TIME = pytest.mark.parametrize(
-    "backend, suffix",
-    [("h5py", ".h5"), pytest.param("adios2", ".bp", marks=ADIOS2_TIME_NAME)],
-    ids=["h5py", "adios2"],
+#: Every field of make_cube_geometry
+ALL_FIELDS = ("celltype", "activation_time")
+#: For the tests that read the fields back. io4dolfinx's adios2 backend cannot read
+#: ``activation_time`` (ADIOS2_TIME_NAME), so adios2 also runs on ``celltype`` alone.
+FIELD_CASES = pytest.mark.parametrize(
+    "backend, suffix, fields",
+    [
+        ("h5py", ".h5", ALL_FIELDS),
+        pytest.param("adios2", ".bp", ALL_FIELDS, marks=ADIOS2_TIME_NAME),
+        ("adios2", ".bp", ("celltype",)),
+    ],
+    ids=["h5py", "adios2", "adios2-celltype-only"],
 )
+#: The formula and the global sum of each field of make_cube_geometry
+FIELD_VALUES = {
+    "celltype": (celltype_value, 21 * 1 + 21 * 2),
+    "activation_time": (activation_time_value, 64 * 130 + 10 * 16 * (0 + 1 / 3 + 2 / 3 + 1)),
+}
 
 DESCRIPTION = "LAT in µs·1e3, ø"
+
+
+def cube_with_fields(comm: MPI.Comm, unit: str, fields: tuple[str, ...]) -> Geometry:
+    """make_cube_geometry holding only `fields`, each with the non-ASCII DESCRIPTION."""
+    geo = make_cube_geometry(comm, unit=unit)
+    for name in ALL_FIELDS:
+        if name not in fields:
+            del geo.additional_data[name]
+            del geo.additional_data_info[name]
+    for name in fields:
+        geo.additional_data_info[name]["description"] = DESCRIPTION
+    return geo
+
+
+def expected_field_info(fields: tuple[str, ...]) -> dict[str, dict[str, Any]]:
+    """The additional_data_info that cube_with_fields(..., fields) reads back with."""
+    info: dict[str, dict[str, Any]] = {
+        "celltype": {"values": CELLTYPE_VALUES},
+        "activation_time": {"unit": "ms"},
+    }
+    return {name: {**info[name], "description": DESCRIPTION} for name in fields}
 
 
 def owned(u: dolfinx.fem.Function) -> np.ndarray:
@@ -77,10 +113,9 @@ def assert_same_fields(new: Geometry, old: Geometry) -> None:
     """The fields of `new` are those of `old`: their global sums agree, and each P1 field
     equals its formula at the coordinates of its own dofs (which a field read in another dof
     order would not)."""
-    for name, formula, total in (
-        ("celltype", celltype_value, 21 * 1 + 21 * 2),
-        ("activation_time", activation_time_value, 64 * 130 + 10 * 16 * (0 + 1 / 3 + 2 / 3 + 1)),
-    ):
+    assert set(new.additional_data) == set(old.additional_data)
+    for name in old.additional_data:
+        formula, total = FIELD_VALUES[name]
         u, v = new.additional_data[name], old.additional_data[name]
         assert isinstance(u, dolfinx.fem.Function) and isinstance(v, dolfinx.fem.Function)
         assert np.allclose(global_sum(u), global_sum(v), rtol=1e-12, atol=1e-12)
@@ -90,21 +125,19 @@ def assert_same_fields(new: Geometry, old: Geometry) -> None:
         assert np.allclose(owned(u)[:, 0], formula(x), rtol=0, atol=1e-12)
 
 
-@BACKENDS_READING_ACTIVATION_TIME
-def test_format1_round_trip(tmp_path, backend, suffix):
+@FIELD_CASES
+def test_format1_round_trip(tmp_path, backend, suffix, fields):
     comm = MPI.COMM_WORLD
     path = comm.bcast(tmp_path, root=0) / f"geometry{suffix}"
-    geo = make_cube_geometry(comm, unit="mm")
+    geo = cube_with_fields(comm, "mm", fields)
     geo.info = {"source": "test"}
-    geo.additional_data_info["activation_time"]["description"] = DESCRIPTION
     geo.save(path)
     assert sorted(p.name for p in path.parent.iterdir()) == [path.name]  # nothing beside it
 
     new = Geometry.from_file(comm, path)
     assert new.file_format == 1 and new.unit == "mm" and new.info["source"] == "test"
     assert new.markers == {"EPI": [40, 2], "Wall": [1, 3]}
-    assert new.additional_data_info["celltype"]["values"] == CELLTYPE_VALUES
-    assert new.additional_data_info["activation_time"] == {"unit": "ms", "description": DESCRIPTION}
+    assert new.additional_data_info == expected_field_info(fields)
     assert_same_fibres(new, geo)
     assert_same_fields(new, geo)
     assert new.cfun is not None and new.ffun is not None
@@ -112,14 +145,13 @@ def test_format1_round_trip(tmp_path, backend, suffix):
     assert num_owned_tagged(new, new.ffun) == 6 * 9 * 2 and set(new.ffun.values) <= {40}
 
 
-@BACKENDS_READING_ACTIVATION_TIME
-def test_moved_and_renamed_file_keeps_its_metadata(tmp_path, backend, suffix):
+@FIELD_CASES
+def test_moved_and_renamed_file_keeps_its_metadata(tmp_path, backend, suffix, fields):
     comm = MPI.COMM_WORLD
     folder = comm.bcast(tmp_path, root=0)
     path = folder / f"geometry{suffix}"
-    geo = make_cube_geometry(comm, unit="cm")
+    geo = cube_with_fields(comm, "cm", fields)
     geo.info = {"source": "test", "outdir": str(folder)}
-    geo.additional_data_info["activation_time"]["description"] = DESCRIPTION
     geo.save(path)
 
     target = folder / "other" / f"renamed{suffix}"
@@ -136,11 +168,8 @@ def test_moved_and_renamed_file_keeps_its_metadata(tmp_path, backend, suffix):
     assert new.file_format == 1
     assert new.markers == {"EPI": [40, 2], "Wall": [1, 3]}
     assert new.unit == "cm"
-    assert new.info == geo.info
-    assert new.additional_data_info == {
-        "celltype": {"values": CELLTYPE_VALUES},
-        "activation_time": {"unit": "ms", "description": DESCRIPTION},
-    }
+    assert new.info == {**geo.info, "cardiac_geometry_version": cg.__version__}
+    assert new.additional_data_info == expected_field_info(fields)
     assert_same_fibres(new, geo)
     assert_same_fields(new, geo)
 
@@ -209,7 +238,27 @@ def test_save_writes_info(tmp_path):
     geo = make_cube_geometry(comm, fibres=False, fields=False)
     geo.info = {"mesh_type": "cube", "nested": {"angles": [60, -60]}, "note": "µ ø"}
     geo.save(path)
-    assert Geometry.from_file(comm, path).info == geo.info
+    new = Geometry.from_file(comm, path)
+    assert new.info == {**geo.info, "cardiac_geometry_version": cg.__version__}
+
+
+def test_save_records_the_version_that_wrote_the_file(tmp_path):
+    comm = MPI.COMM_WORLD
+    folder = comm.bcast(tmp_path, root=0)
+    assert isinstance(cg.__version__, str) and cg.__version__
+    geo = make_cube_geometry(comm, fibres=False, fields=False)  # built by hand: no version
+    geo.info = {"source": "test"}
+    geo.save(folder / "geometry.h5")
+    assert geo.info == {"source": "test"}  # the caller's info is not changed
+    new = Geometry.from_file(comm, folder / "geometry.h5")
+    assert new.info == {"source": "test", "cardiac_geometry_version": cg.__version__}
+
+    # Saved again, the file records the version that wrote it, not the one in its info
+    new.info["cardiac_geometry_version"] = "0.1.0"
+    new.save(folder / "resaved.h5")
+    assert new.info["cardiac_geometry_version"] == "0.1.0"
+    resaved = Geometry.from_file(comm, folder / "resaved.h5")
+    assert resaved.info["cardiac_geometry_version"] == cg.__version__
 
 
 def test_mesh_and_unit_only(tmp_path):
@@ -219,7 +268,8 @@ def test_mesh_and_unit_only(tmp_path):
     geo.save(path)
     new = Geometry.from_file(comm, path)
     assert new.file_format == 1 and new.unit == "m"
-    assert new.markers == {} and new.info == {} and new.additional_data_info == {}
+    assert new.markers == {} and new.additional_data_info == {}
+    assert new.info == {"cardiac_geometry_version": cg.__version__}
     assert new.f0 is None and new.cfun is None and new.additional_data == {}
 
 
@@ -242,6 +292,40 @@ def test_save_deletes_the_sidecars_of_a_format0_file(tmp_path, backend, suffix):
     geo.save(path)
     assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
     assert Geometry.from_file(comm, path).file_format == 1
+
+
+@BACKENDS
+def test_fibres_appended_with_save_microstructure_join_the_metadata(tmp_path, backend, suffix):
+    """demos/ukb_atlas.py's pattern: save_geometry without fibres, then save_microstructure
+    into the same file. The fibres must load, and nothing may be written beside the file."""
+    comm = MPI.COMM_WORLD
+    path = comm.bcast(tmp_path, root=0) / f"geometry{suffix}"
+    geo = make_cube_geometry(comm, fields=False)
+    assert geo.f0 is not None and geo.s0 is not None and geo.n0 is not None
+    save_geometry(path=path, mesh=geo.mesh, markers=geo.markers, ffun=geo.ffun, unit="mm")
+    save_microstructure(mesh=geo.mesh, functions=(geo.f0, geo.s0, geo.n0), path=path, viz=False)
+    assert sorted(p.name for p in path.parent.iterdir()) == [path.name]  # no sidecar
+
+    new = Geometry.from_file(comm, path)
+    assert new.file_format == 1 and new.unit == "mm"
+    assert new.markers == {"EPI": [40, 2], "Wall": [1, 3]}
+    assert new.ffun is not None
+    assert_same_fibres(new, geo)
+
+
+@BACKENDS
+def test_save_microstructure_keeps_the_sidecar_of_a_format0_file(tmp_path, backend, suffix):
+    comm = MPI.COMM_WORLD
+    path = comm.bcast(tmp_path, root=0) / f"geometry{suffix}"
+    geo = make_cube_geometry(comm, fields=False)
+    assert geo.f0 is not None and geo.s0 is not None and geo.n0 is not None
+    write_format0(path, dataclasses.replace(geo, f0=None, s0=None, n0=None))
+    save_microstructure(mesh=geo.mesh, functions=(geo.f0, geo.s0, geo.n0), path=path, viz=False)
+    assert (path.parent / f"microstructure_{path.stem}.json").is_file()
+
+    new = Geometry.from_file(comm, path)
+    assert new.file_format == 0
+    assert_same_fibres(new, geo)
 
 
 def test_default_backend_is_h5py():
