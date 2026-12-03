@@ -1891,7 +1891,52 @@ def convert_command(source: Path, out: Path, mapping: Path):
     click.echo(f"Wrote {out}")
 
 
+@click.command(name="celltype", help="Compute the transmural cell type into a geometry file")
+@click.argument("file", required=True, type=click.Path(exists=True, dir_okay=False))
+@click.option("--endo", default=0.3, show_default=True, help="Endocardial fraction of the wall")
+@click.option("--epi", default=0.3, show_default=True, help="Epicardial fraction of the wall")
+@click.option(
+    "--space",
+    default="P_1",
+    show_default=True,
+    type=click.Choice(["P_1", "DG_0"]),
+    help="Function space of the field",
+)
+def celltype_command(file: Path, endo: float, epi: float, space: str):
+    import os
+
+    from .celltype import add_celltype
+    from .geometry import Geometry
+    from .metadata import FormatError
+
+    comm = MPI.COMM_WORLD
+    path = Path(file)
+    try:
+        geo = Geometry.from_file(comm=comm, path=path)
+    except FormatError as e:
+        raise click.ClickException(str(e)) from e
+    try:
+        add_celltype(geo, endo=endo, epi=epi, space=space)
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
+    # Save beside the file and move it over, so that a failed save leaves the original
+    tmp = comm.bcast(path.with_name(f".{path.stem}.celltype-tmp{path.suffix}"), root=0)
+    try:
+        geo.save(tmp)
+        comm.Barrier()
+        if comm.rank == 0:
+            os.replace(tmp, path)
+        comm.Barrier()
+    except BaseException:
+        if comm.rank == 0:
+            tmp.unlink(missing_ok=True)
+        raise
+    if comm.rank == 0:
+        click.echo(f"Wrote celltype to {file}")
+
+
 app.add_command(check_command)
+app.add_command(celltype_command)
 app.add_command(convert_command)
 app.add_command(inspect_command)
 app.add_command(lv_ellipsoid)

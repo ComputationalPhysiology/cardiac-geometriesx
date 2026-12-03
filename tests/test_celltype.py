@@ -1,0 +1,174 @@
+"""``compute_celltype``, ``add_celltype`` and ``geox celltype``."""
+
+from pathlib import Path
+
+from mpi4py import MPI
+
+import dolfinx
+import numpy as np
+import pytest
+from click.testing import CliRunner
+
+from cardiac_geometries import mesh as cgmesh
+from cardiac_geometries.celltype import add_celltype, compute_celltype
+from cardiac_geometries.check import check, has_errors
+from cardiac_geometries.cli import app
+from cardiac_geometries.geometry import Geometry
+from cardiac_geometries.standard import CELLTYPE_VALUES
+
+comm = MPI.COMM_WORLD
+
+
+def _owned(u: dolfinx.fem.Function) -> np.ndarray:
+    return u.x.array[: u.function_space.dofmap.index_map.size_local]
+
+
+def _by_position(u: dolfinx.fem.Function) -> np.ndarray:
+    """Rows (x, y, z, value) of every owned dof, sorted: independent of the partitioning."""
+    n = u.function_space.dofmap.index_map.size_local
+    x = u.function_space.tabulate_dof_coordinates()[:n]
+    rows = np.column_stack([np.round(x, 9), u.x.array[:n]])
+    rows = np.concatenate(comm.allgather(rows))
+    return rows[np.lexsort(rows.T[::-1])]
+
+
+def _counts(u: dolfinx.fem.Function) -> dict[int, int]:
+    x = _owned(u)
+    return {v: int(comm.allreduce(int(np.sum(x == v)), op=MPI.SUM)) for v in (0, 1, 2)}
+
+
+def _facet_dofs(geo: Geometry, V, tags) -> np.ndarray:
+    ffun = geo.ffun
+    assert ffun is not None
+    facets = np.concatenate([ffun.find(t) for t in tags])
+    dofs = dolfinx.fem.locate_dofs_topological(V, ffun.dim, facets)
+    return dofs[dofs < V.dofmap.index_map.size_local]
+
+
+def _tags(geo: Geometry, names):
+    return [geo.markers[n][0] for n in names]
+
+
+@pytest.fixture(scope="module")
+def lv(tmp_path_factory):
+    path = comm.bcast(tmp_path_factory.mktemp("lv"), root=0)
+    return cgmesh.lv_ellipsoid(path, comm=comm, psize_ref=3)
+
+
+@pytest.fixture(scope="module")
+def biv(tmp_path_factory):
+    path = comm.bcast(tmp_path_factory.mktemp("biv"), root=0)
+    return cgmesh.biv_ellipsoid(path, comm=comm, char_length=1.0)
+
+
+def _all(arrays) -> bool:
+    return bool(comm.allreduce(all(arrays), op=MPI.LAND))
+
+
+def _boundary_values(geo, f, groups):
+    """(values on each group's dofs, number of dofs on two groups at once)"""
+    V = f.function_space
+    dofs = [set(_facet_dofs(geo, V, g).tolist()) for g in groups]
+    shared = set.intersection(*dofs) if len(dofs) > 1 else set()
+    return [np.array([f.x.array[d] for d in sorted(s - shared)]) for s in dofs], len(shared)
+
+
+def test_lv_ellipsoid(lv, capsys):
+    f = compute_celltype(lv)
+    counts = _counts(f)
+    print("LV counts (endo, epi, mid):", counts)
+    assert sum(counts.values()) == comm.allreduce(len(_owned(f)), op=MPI.SUM)
+    assert all(c > 0 for c in counts.values())
+    (endo, epi), shared = _boundary_values(lv, f, [[lv.markers["ENDO"][0]], [lv.markers["EPI"][0]]])
+    print("LV ambiguous nodes:", comm.allreduce(shared, op=MPI.SUM))
+    assert _all(endo == 0) and _all(epi == 1)
+
+
+def test_biv_ellipsoid(biv):
+    f = compute_celltype(biv)
+    counts = _counts(f)
+    print("BiV counts (endo, epi, mid):", counts)
+    assert sum(counts.values()) == comm.allreduce(len(_owned(f)), op=MPI.SUM)
+    groups = [[biv.markers["LV"][0]], [biv.markers["RV"][0]], [biv.markers["EPI"][0]]]
+    V = f.function_space
+    sets = [set(_facet_dofs(biv, V, g).tolist()) for g in groups]
+    amb = (sets[0] | sets[1]) & sets[2]
+    print("BiV ambiguous nodes:", comm.allreduce(len(amb), op=MPI.SUM))
+    lvv = np.array([f.x.array[d] for d in sorted(sets[0] - amb)])
+    rvv = np.array([f.x.array[d] for d in sorted(sets[1] - amb)])
+    epi = np.array([f.x.array[d] for d in sorted(sets[2] - amb)])
+    assert _all(lvv == 0) and _all(rvv == 0) and _all(epi == 1)
+    assert _all(np.isin(_owned(f), [0, 1, 2]))
+
+
+def test_recipe_is_recorded(lv):
+    geo = Geometry(mesh=lv.mesh, markers=lv.markers, ffun=lv.ffun, cfun=lv.cfun, unit=lv.unit)
+    add_celltype(geo, endo=0.2, epi=0.25, space="DG_0")
+    info = geo.additional_data_info["celltype"]
+    assert info["values"] == CELLTYPE_VALUES
+    assert info["recipe"] == {"method": "laplace", "endo": 0.2, "epi": 0.25, "space": "DG_0"}
+    assert info["description"] == "Transmural cell type from Laplace solves"
+    assert not has_errors([p for p in check(geo) if p.code == "C8"])
+    assert not [p for p in check(geo) if p.code == "C8"]
+
+
+def test_dg0_space(lv):
+    f = compute_celltype(lv, space="DG_0")
+    n = lv.mesh.topology.index_map(lv.mesh.topology.dim).size_local
+    assert len(_owned(f)) == n
+    assert _all(np.isin(_owned(f), [0, 1, 2]))
+
+
+def test_bad_space_is_refused(lv):
+    with pytest.raises(ValueError, match="space"):
+        compute_celltype(lv, space="P_2")
+
+
+def test_no_markers_is_refused():
+    mesh = dolfinx.mesh.create_unit_cube(comm, 2, 2, 2)
+    with pytest.raises(ValueError, match="lv"):
+        compute_celltype(Geometry(mesh=mesh))
+    with pytest.raises(ValueError, match="lv"):
+        compute_celltype(Geometry(mesh=mesh, markers={"FOO": (1, 2)}))
+
+
+def _save(lv, tmp_path) -> Path:
+    tmp_path = comm.bcast(tmp_path, root=0)
+    path = tmp_path / "lv.h5"
+    geo = Geometry(mesh=lv.mesh, markers=lv.markers, ffun=lv.ffun, cfun=lv.cfun, unit=lv.unit)
+    geo.save(path)
+    return path
+
+
+def test_cli_celltype_twice(lv, tmp_path, caplog):
+    path = _save(lv, tmp_path)
+    runner = CliRunner()
+    r = runner.invoke(app, ["celltype", str(path)])
+    assert r.exit_code == 0, r.output
+    first = Geometry.from_file(comm, path)
+    before = _by_position(first.additional_data["celltype"])
+    r = runner.invoke(app, ["celltype", str(path)])
+    assert r.exit_code == 0, r.output
+    second = Geometry.from_file(comm, path)
+    assert list(second.additional_data) == ["celltype"]
+    assert np.array_equal(_by_position(second.additional_data["celltype"]), before)
+    assert not [p for p in check(second) if p.code == "C8"]
+    assert not list(path.parent.glob(".*celltype-tmp*"))
+
+
+def test_cli_save_failure_keeps_the_file(lv, tmp_path, monkeypatch):
+    path = _save(lv, tmp_path)
+    original = path.read_bytes() if comm.rank == 0 else None
+
+    def boom(self, path, backend=None):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Geometry, "save", boom)
+    r = CliRunner().invoke(app, ["celltype", str(path)])
+    assert r.exit_code != 0
+    comm.Barrier()
+    if comm.rank == 0:
+        assert path.read_bytes() == original
+        assert list(tmp_path.iterdir()) == [path]
+    monkeypatch.undo()
+    assert "celltype" not in Geometry.from_file(comm, path).additional_data
