@@ -191,3 +191,98 @@ def shell(tmp_path_factory):
     path = MPI.COMM_WORLD.bcast(tmp_path_factory.mktemp("shell"), root=0)
     result = make_shell(path) if MPI.COMM_WORLD.rank == 0 else None
     return MPI.COMM_WORLD.bcast(result, root=0)
+
+
+#: The rodero mapping of the spec, as `convert` reads it.
+RODERO_MAPPING = {
+    "unit": "m",
+    "facets": {"LV": "LV_ENDO", "RV": "RV_ENDO"},
+    "cells": {
+        1: "LV_WALL",
+        2: "RV_WALL",
+        7: "MITRAL_VALVE",
+        8: "TRICUSPID_VALVE",
+        9: "AORTIC_VALVE",
+        10: "PULMONARY_VALVE",
+    },
+    "fields": {
+        "celltype": {
+            "file": "ep_node_fields.bp",
+            "name": "celltype",
+            "element": "P_1",
+            "values": {"endo": 0, "epi": 1, "mid": 2},
+        },
+        "activation_time": {
+            "file": "ep_node_fields.bp",
+            "name": "lat_ms",
+            "element": "P_1",
+            "unit": "ms",
+        },
+    },
+}
+
+
+def make_rodero_like(folder: Path) -> dict:
+    """A folder in the layout of physcardems' ``rodero_05``: an adios2 geometry of format 0 with
+    old facet names, rodero's tags, and the EP fields in a separate file, ``ep_node_fields.bp``.
+
+    Serial only. Returns the mapping that converts it."""
+    from cardiac_geometries import mesh as cgmesh
+
+    geo = cgmesh.biv_ellipsoid(folder / "gen", char_length=1.0)
+    assert geo.ffun is not None
+    mesh = geo.mesh
+    tdim = mesh.topology.dim
+    ncells = mesh.topology.index_map(tdim).size_local
+    mid = dolfinx.mesh.compute_midpoints(mesh, tdim, np.arange(ncells, dtype=np.int32))
+
+    tags = np.where(mid[:, 0] < 0, 1, 2).astype(np.int32)
+    top = mid[:, 2] >= mid[:, 2].max() - 0.3
+    xbar, ybar = mid[top, 0].mean(), mid[top, 1].mean()
+    quadrant = {(True, True): 7, (False, True): 8, (True, False): 9, (False, False): 10}
+    for i in np.flatnonzero(top):
+        tags[i] = quadrant[(bool(mid[i, 0] < xbar), bool(mid[i, 1] < ybar))]
+    for tag in (7, 8, 9, 10):
+        assert np.any(tags == tag), f"no cell tagged {tag}"
+    cfun = dolfinx.mesh.meshtags(mesh, tdim, np.arange(ncells, dtype=np.int32), tags)
+
+    retag = {geo.markers["LV"][0]: 30, geo.markers["RV"][0]: 20}
+    retag[geo.markers["EPI"][0]] = 40
+    retag[geo.markers["BASE"][0]] = 10
+    ffun = dolfinx.mesh.meshtags(
+        mesh,
+        tdim - 1,
+        geo.ffun.indices,
+        np.array([retag[v] for v in geo.ffun.values], dtype=np.int32),
+    )
+
+    old = Geometry(
+        mesh=mesh,
+        markers={"LV": (30, 2), "RV": (20, 2), "EPI": (40, 2), "BASE": (10, 2)},
+        cfun=cfun,
+        ffun=ffun,
+        f0=_constant_vector(mesh, "f0", 0),
+        s0=_constant_vector(mesh, "s0", 1),
+        n0=_constant_vector(mesh, "n0", 2),
+    )
+    write_format0(folder / "geometry.bp", old)
+    (folder / "markers.json").write_text(json.dumps(old.markers))
+    (folder / "info.json").write_text(json.dumps({"mesh_type": "rodero_like", "char_length": 1.0}))
+
+    V = dolfinx.fem.functionspace(mesh, ("P", 1))
+    celltype = dolfinx.fem.Function(V, name="celltype")
+    lat = dolfinx.fem.Function(V, name="lat_ms")
+    celltype.x.array[:] = np.arange(len(celltype.x.array)) % 3
+    lat.interpolate(lambda x: 130.0 + 10.0 * x[2])
+    for u in (celltype, lat):
+        io4dolfinx.write_function(
+            u=u, filename=folder / "ep_node_fields.bp", name=u.name, backend="adios2"
+        )
+    return RODERO_MAPPING
+
+
+@pytest.fixture(scope="module")
+def rodero_like(tmp_path_factory):
+    """``(folder, mapping)``: see :func:`make_rodero_like`. Serial only."""
+    folder = tmp_path_factory.mktemp("rodero_like")
+    return folder, make_rodero_like(folder)

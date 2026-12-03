@@ -1854,7 +1854,27 @@ def check_command(file: Path):
         raise SystemExit(1)
 
 
+@click.command(name="convert", help="Convert an existing geometry into one file of format 1")
+@click.argument("source", required=True, type=click.Path(exists=True))
+@click.argument("out", required=True, type=click.Path(dir_okay=False))
+@click.option(
+    "--mapping",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False),
+    help="TOML file with unit, [facets], [cells], [fields.<name>] and [info]",
+)
+def convert_command(source: Path, out: Path, mapping: Path):
+    from .convert import convert
+
+    try:
+        convert(Path(source), Path(out), Path(mapping), comm=MPI.COMM_WORLD)
+    except (ValueError, RuntimeError) as e:
+        raise click.ClickException(str(e)) from e
+    click.echo(f"Wrote {out}")
+
+
 app.add_command(check_command)
+app.add_command(convert_command)
 app.add_command(lv_ellipsoid)
 app.add_command(lv_ellipsoid_2D)
 app.add_command(biv_ellipsoid)
