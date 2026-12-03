@@ -6,6 +6,7 @@ from typing import Literal
 
 from mpi4py import MPI
 
+import basix.ufl
 import dolfinx
 import numpy as np
 
@@ -54,12 +55,12 @@ def _element(data: object) -> tuple | None:
     return _family(el)
 
 
-def _family(el: object) -> tuple[str, int, bool]:
+def _family(el: basix.ufl._ElementBase) -> tuple[str, int, bool]:
     """``(family, degree, discontinuous)`` of an element, blocked or not."""
     return (
-        el.family_name,  # type: ignore[attr-defined]
-        int(el.degree),  # type: ignore[attr-defined]
-        bool(getattr(el.basix_element, "discontinuous", False)),  # type: ignore[attr-defined]
+        el.family_name,
+        int(el.degree),
+        bool(getattr(el.basix_element, "discontinuous", False)),
     )
 
 

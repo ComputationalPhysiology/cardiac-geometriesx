@@ -129,6 +129,7 @@ def test_mesh_tags_field_is_labelled(tmp_path):
     assert "mesh tags" in format_summary(s)
 
 
+@pytest.mark.skipif(comm.size == 1, reason="needs 2 ranks")
 def test_a_rank_with_no_cells():
     def everything_to_rank_0(comm_, nparts, graph, *rest):
         return dolfinx.cpp.graph.AdjacencyList_int32(np.zeros(graph.num_nodes, dtype=np.int32))
@@ -140,7 +141,17 @@ def test_a_rank_with_no_cells():
     if comm.rank > 0:
         assert mesh.topology.index_map(3).size_local == 0
         assert mesh.topology.index_map(0).size_local == 0
-    s = summarize(Geometry(mesh, unit="mm"))
+    s = summarize(make_cube_geometry(comm, mesh=mesh))
+    assert s["problems"] == []
+    assert s["cells"] == {"Wall": {"tag": 1, "count": 162}}
+    assert s["facets"] == {"EPI": {"tag": 40, "count": 108}}
+    assert s["exterior_facets"] == 108
+    assert s["untagged_exterior_facets"] == 0
+    assert s["fields"]["celltype"]["counts"] == {"endo": 22, "epi": 21, "mid": 21}
+    assert s["fields"]["activation_time"]["min"] == 130.0
+    assert s["fields"]["activation_time"]["max"] == 140.0
+    assert set(s["fibres"]) == {"f0", "s0", "n0"}
+    assert s["fibres"]["f0"]["max_norm_error"] < 1e-12
     assert s["mesh"]["cells"] == 162
     assert s["mesh"]["vertices"] == 64
     assert abs(s["mesh"]["volume"] - 1) < 1e-12

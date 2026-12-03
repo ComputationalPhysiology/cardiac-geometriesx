@@ -37,16 +37,22 @@ def _constant_vector(mesh: dolfinx.mesh.Mesh, name: str, axis: int) -> dolfinx.f
 
 
 def make_cube_geometry(
-    comm: MPI.Comm, unit: str | None = "mm", fibres: bool = True, fields: bool = True
+    comm: MPI.Comm,
+    unit: str | None = "mm",
+    fibres: bool = True,
+    fields: bool = True,
+    mesh: dolfinx.mesh.Mesh | None = None,
 ) -> Geometry:
     """The unit cube cut into 3 x 3 x 3 x 6 = 162 tetrahedra with 64 vertices.
 
     Every exterior facet is tagged 40 (``EPI``) and every cell 1 (``Wall``). With `fibres`, it
     holds DG0 fibres ``f0 = e_x``, ``s0 = e_y`` and ``n0 = e_z``. With `fields`, it holds two P1
     fields: the categorical ``celltype`` (:func:`celltype_value`), and ``activation_time`` in ms
-    (:func:`activation_time_value`).
+    (:func:`activation_time_value`). A `mesh` of the unit cube made another way (partitioned
+    differently, say) replaces the default one.
     """
-    mesh = dolfinx.mesh.create_unit_cube(comm, 3, 3, 3)
+    if mesh is None:
+        mesh = dolfinx.mesh.create_unit_cube(comm, 3, 3, 3)
     tdim = mesh.topology.dim
     mesh.topology.create_connectivity(tdim - 1, tdim)
 
