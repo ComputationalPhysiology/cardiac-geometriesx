@@ -147,6 +147,7 @@ so as not to shadow the standard library's module) and `compute_celltype`/`add_c
 | Command | What it does |
 |---|---|
 | `geox <generator> OUTDIR ...` (`lv-ellipsoid`, `biv-ellipsoid`, `slab`, `ukb`, ...) | Writes `OUTDIR/geometry.h5` in format 1, with the unit. Then it exports into `OUTDIR/viz/`, unless `--no-export` is given. Without pyvista, or on more than one rank, it warns instead |
+| `geox rotate FOLDER -o OUTDIR --target-normal X Y Z` | Rotates the geometry in `FOLDER` (its geometry file, or an old folder) so that its base normal is the target, and writes `OUTDIR/geometry.h5` |
 | `geox from-volume OUTDIR VOLUME ...` | A geometry from a tetrahedral volume, with cell regions, fibres and fields read from it ([below](geometry-file-from-volume)) |
 | `geox convert SOURCE OUT.h5 --mapping MAPPING.toml` | An existing geometry, a file of any format or an old folder, into one format-1 file |
 | `geox celltype FILE [--endo 0.3] [--epi 0.3] [--space P_1]` | Computes `celltype` and writes it into the file |
@@ -155,6 +156,11 @@ so as not to shadow the standard library's module) and `compute_celltype`/`add_c
 | `geox export FILE [-o DIR]` | Writes ParaView files, by default into `<stem>-viz/` beside the file |
 
 The Python generator functions do not export, so a library that calls them needs no pyvista.
+
+The generators and `rotate` also write `markers.json` and `info.json` into `OUTDIR`: copies of
+the file's markers and info to read without opening the file (`ukb --reuse-mesh` reads
+`info.json` to tell whether an earlier mesh fits). The geometry file does not need them, and
+`from_file` does not read them.
 
 **MPI.** Reading, writing, `inspect`, `check` and `celltype` run under MPI, so a simulator can call
 `check` when it loads a geometry. `export` and `convert` are one-off preparation and raise
@@ -229,7 +235,7 @@ error stops the conversion before anything is written. The mapping is a TOML fil
 | `unit` | Required when the source has none. It must agree with the source when the source has one |
 | `[facets]` | Old name = new name. Names not listed are kept |
 | `[cells]` | Tag = name. This replaces the source's cell markers |
-| `[fields.<name>]` | `file` (an io4dolfinx file of a field on the same input mesh), `name` in that file, `element` (e.g. `"P_1"`), and `unit`, `values` or `description` |
+| `[fields.<name>]` | `file` (an io4dolfinx file of a field on the same input mesh, relative to the source folder, or to the folder holding a source file), `name` in that file, `element` (e.g. `"P_1"`), and `unit`, `values` or `description` |
 | `[info]` | Free keys added to `info` |
 
 `convert` compares the dof and cell counts a field file records with the mesh, and refuses a file
@@ -279,7 +285,9 @@ runs a small case through this mapping.
 the minimum of the two, and then the `endo` and `epi` thresholds (default 0.3 and 0.3). It writes
 `celltype` in the numbering above, on P1 by default (`--space DG_0` for cells), with
 `recipe = {method = "laplace", endo, epi, space}`, into the file it read. Running it again
-replaces the field.
+replaces the field. The file is replaced only once the new one is written
+(`Geometry.save_replacing`), so a failure leaves the original. A format-0 file is refused, since
+it has no unit and its JSON files would be left beside a format-1 file: convert it first.
 
 Note that beat's own `expand_layer` and `expand_layer_biv` number the layers differently (mid 0,
 endo 1, epi 2).

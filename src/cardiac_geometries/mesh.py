@@ -626,6 +626,9 @@ def biv_ellipsoid(
     io_backend : str, optional
         io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
         or "adios2" (``geometry.bp``), by default "h5py"
+    unit : str, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default "cm"
 
     Returns
     -------
@@ -824,6 +827,9 @@ def lv_ellipsoid(
     io_backend : str, optional
         io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
         or "adios2" (``geometry.bp``), by default "h5py"
+    unit : str, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default "mm"
 
     Returns
     -------
@@ -1052,6 +1058,9 @@ def lv_ellipsoid_2D(
     io_backend : str, optional
         io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
         or "adios2" (``geometry.bp``), by default "h5py"
+    unit : str, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default "mm"
 
     Returns
     -------
@@ -1309,6 +1318,9 @@ def slab(
     io_backend : str, optional
         io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
         or "adios2" (``geometry.bp``), by default "h5py"
+    unit : str, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default "mm"
 
     Returns
     -------
@@ -1473,6 +1485,9 @@ def slab_in_bath(
     io_backend : str, optional
         io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
         or "adios2" (``geometry.bp``), by default "h5py"
+    unit : str | None, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default None: no unit is recorded, and ``geox check`` reports that
 
     Returns
     -------
@@ -1617,6 +1632,9 @@ def cylinder(
     io_backend : str, optional
         io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
         or "adios2" (``geometry.bp``), by default "h5py"
+    unit : str, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default "mm"
 
     Returns
     -------
@@ -1778,6 +1796,9 @@ def cylinder_elliptical(
     io_backend : str, optional
         io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
         or "adios2" (``geometry.bp``), by default "h5py"
+    unit : str, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default "mm"
 
     Returns
     -------
@@ -1940,6 +1961,9 @@ def cylinder_racetrack(
     io_backend : str, optional
         io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
         or "adios2" (``geometry.bp``), by default "h5py"
+    unit : str, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default "mm"
 
     Returns
     -------
@@ -2123,6 +2147,9 @@ def cylinder_D_shaped(
     io_backend : str, optional
         io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
         or "adios2" (``geometry.bp``), by default "h5py"
+    unit : str, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default "mm"
 
     Returns
     -------
@@ -2467,6 +2494,9 @@ def from_volume(
 
     The arrays of the volume are matched to the mesh by the file's own point and cell order, so
     ``scale`` cannot move them.
+    unit : str | None, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default None: no unit is recorded, and ``geox check`` reports that
 
     Returns
     -------
