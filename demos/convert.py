@@ -88,7 +88,7 @@ if comm.rank == 0:
         name: cg.utils.element2array(u.ufl_element())[:4] for name, u in fibers.items()
     }
     for prefix, content in (("markers", markers), ("microstructure", microstructure)):
-        (folder / f"{prefix}_geometry.json").write_text(json.dumps(content))
+        (folder / f"{prefix}_geometry.json").write_text(json.dumps(content, default=cg.utils.json_serial))
     (folder / "additional_data_geometry.json").write_text("{}")
     (folder / "markers.json").write_text(json.dumps(markers))
     (folder / "info.json").write_text(json.dumps({"mesh_type": "rodero_like"}))
