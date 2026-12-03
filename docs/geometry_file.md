@@ -22,9 +22,9 @@ The file is an [io4dolfinx](https://github.com/scientificcomputing/io4dolfinx) f
   stored as its UTF-8 bytes in a `uint8` array, because that is the form both backends store.
 
 `.h5` means the `h5py` backend (the default, and what pulse, beat and simcardemsx write) and
-`.bp` means `adios2`. Both hold format 1. Until io4dolfinx's fix is released, a `.bp` file cannot
-hold a field whose name contains `_time` (for example `activation_time`): it can be written but
-not read back, so use `.h5` for such files.
+`.bp` means `adios2`. Both hold format 1. io4dolfinx's `adios2` backend cannot read back a field
+whose name contains `_time` (for example `activation_time`): such a field can be written to a `.bp`
+file but not read from it, so use `.h5` for such files.
 
 `Geometry.save(path)` writes the file and nothing beside it. `Geometry.from_file(comm, path)`
 reads it. The metadata of a converted ventricle looks like this (the elements are shown
