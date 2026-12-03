@@ -1830,6 +1830,31 @@ def rotate(
         (outdir / "info.json").write_text(json.dumps(rotated.info, indent=4))
 
 
+@click.command(name="check", help="Check a geometry file against the standard")
+@click.argument("file", required=True, type=click.Path(exists=True, dir_okay=False))
+def check_command(file: Path):
+    from .check import Problem, check, has_errors
+    from .geometry import Geometry
+    from .metadata import FormatError
+
+    comm = MPI.COMM_WORLD
+    try:
+        geo = Geometry.from_file(comm=comm, path=file)
+    except FormatError as e:
+        problems = [Problem("C1", "error", str(e))]
+    else:
+        problems = check(geo)
+    if comm.rank == 0:
+        if problems:
+            for problem in problems:
+                click.echo(str(problem))
+        else:
+            click.echo("no problems")
+    if has_errors(problems):
+        raise SystemExit(1)
+
+
+app.add_command(check_command)
 app.add_command(lv_ellipsoid)
 app.add_command(lv_ellipsoid_2D)
 app.add_command(biv_ellipsoid)
