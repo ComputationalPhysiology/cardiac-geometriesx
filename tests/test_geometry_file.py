@@ -625,6 +625,7 @@ def test_a_format1_fibre_that_cannot_be_read_is_an_error(tmp_path):
         Geometry.from_file(comm, bare)
 
 
+@pytest.mark.skipif(MPI.COMM_WORLD.size > 1, reason="rotate works in serial")
 def test_rotate_warns_about_the_data_it_drops(tmp_path, caplog):
     comm = MPI.COMM_WORLD
     geo = make_cube_geometry(comm)
