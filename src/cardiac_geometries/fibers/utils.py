@@ -70,11 +70,12 @@ def save_microstructure(
     if checkpoint:
         from ..geometry import infer_io_backend, microstructure_path
         from ..metadata import read_metadata, write_metadata
+        from ..standard import FIBER_NAMES
 
         comm = mesh.comm
         path = Path(path)
         backend = backend or infer_io_backend(path)
-        named = dict(zip(("f0", "s0", "n0"), functions))
+        named = dict(zip(FIBER_NAMES, functions))
         # Keyed by the names the functions are written under, which from_file reads
         elements = {name: element2array(u.ufl_element()) for name, u in named.items()}
         exists = comm.bcast(path.exists() if comm.rank == 0 else None, root=0)

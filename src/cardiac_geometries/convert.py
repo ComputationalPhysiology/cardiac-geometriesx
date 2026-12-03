@@ -15,13 +15,14 @@ import io4dolfinx
 from . import __version__, utils
 from .check import check, has_errors
 from .geometry import Geometry, find_geometry_file, infer_io_backend
-from .mapping_helpers import (
+from .input_tables import (
     DATA_FIELD_KEYS,
     FIELD_KEYS,
     check_field_keys,
     tag_map,
 )
 from .metadata import UNITS
+from .standard import FIELD_INFO_KEYS
 
 MAPPING_KEYS = ("unit", "facets", "cells", "fields", "info")
 
@@ -300,9 +301,7 @@ def convert(
         additional_data[name] = read_field(
             folder / field["file"], geo.mesh, name, field["name"], field["element"]
         )
-        additional_data_info[name] = {
-            k: field[k] for k in ("unit", "values", "description") if k in field
-        }
+        additional_data_info[name] = {k: field[k] for k in FIELD_INFO_KEYS if k in field}
 
     info = {
         "mesh_type": "converted",

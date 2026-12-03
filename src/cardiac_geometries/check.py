@@ -20,6 +20,12 @@ VALUE_TOL = 1e-8
 
 @dataclass(frozen=True)
 class Problem:
+    """A way in which a geometry departs from the standard.
+
+    `code` is the rule it breaks, ``"C1"`` to ``"C10"`` (see the geometry-file docs), and an
+    ``"error"`` makes ``geox check`` exit with 1, a ``"warning"`` does not.
+    """
+
     code: str
     severity: Literal["error", "warning"]
     message: str
@@ -29,6 +35,7 @@ class Problem:
 
 
 def has_errors(problems: list[Problem]) -> bool:
+    """Whether any of `problems` is an error, which makes ``geox check`` fail."""
     return any(p.severity == "error" for p in problems)
 
 
@@ -185,7 +192,7 @@ def check(geometry: Geometry) -> list[Problem]:
             add("C6", "error", "LV_ENDO without BASE or a valve plane")
 
     # C7
-    fibres = {n: getattr(geometry, n) for n in ("f0", "s0", "n0")}
+    fibres = {n: getattr(geometry, n) for n in standard.FIBER_NAMES}
     fibres = {n: u for n, u in fibres.items() if u is not None}
     if (geometry.f0 is None) != (geometry.s0 is None):
         add("C7", "error", "only one of f0 and s0 is present")
@@ -203,7 +210,7 @@ def check(geometry: Geometry) -> list[Problem]:
     # C8
     for name, data in geometry.additional_data.items():
         info = geometry.additional_data_info.get(name, {})
-        if not any(k in info for k in ("unit", "values", "description")):
+        if not any(k in info for k in standard.FIELD_INFO_KEYS):
             add("C8", "error", f"field {name} has no unit, values or description")
         values = info.get("values")
         if values is not None and not values:

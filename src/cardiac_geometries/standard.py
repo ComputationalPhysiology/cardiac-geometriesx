@@ -24,6 +24,10 @@ OLD_FACET_NAMES: dict[str, str] = {
     "LV": "LV_ENDO",
     "RV": "RV_ENDO",
 }
+#: The names of the fibre fields: fibre, sheet and sheet-normal directions.
+FIBER_NAMES: tuple[str, ...] = ("f0", "s0", "n0")
+#: What a field says about itself; a field needs at least one of them (rule C8).
+FIELD_INFO_KEYS: tuple[str, ...] = ("unit", "values", "description")
 #: The legend of the field ``celltype``.
 CELLTYPE_VALUES: dict[str, int] = {"endo": 0, "epi": 1, "mid": 2}
 #: What a reserved field must declare in its info.
@@ -34,6 +38,9 @@ RESERVED_FIELDS: dict[str, dict] = {
     },
     "activation_time": {"unit": "ms", "elements": {("P", 1, False)}},
 }
+#: The spaces ``geox celltype`` computes the field ``celltype`` in, by their CLI name: each
+#: is one of the ``elements`` of ``celltype`` in :data:`RESERVED_FIELDS`.
+CELLTYPE_SPACES: dict[str, tuple[str, int]] = {"P_1": ("P", 1), "DG_0": ("DG", 0)}
 #: The key of :data:`RESERVED_FIELDS` that is about the field's element, not its info. Each
 #: element is ``(family, degree, discontinuous)`` of a scalar field; ``("P", 0, True)`` is DG0.
 ELEMENTS_KEY = "elements"

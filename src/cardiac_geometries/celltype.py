@@ -15,11 +15,11 @@ import ufl
 
 from .geometry import Geometry
 from .mesh import transform_markers
-from .standard import CELLTYPE_VALUES
+from .standard import CELLTYPE_SPACES, CELLTYPE_VALUES
 
 logger = logging.getLogger(__name__)
 
-SPACES = {"P_1": ("P", 1), "DG_0": ("DG", 0)}
+SPACES = CELLTYPE_SPACES
 PETSC_OPTIONS: dict[str, Any] = {
     "ksp_type": "cg",
     "pc_type": "hypre",

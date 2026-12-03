@@ -1,13 +1,15 @@
-"""What `convert`'s mapping files and `from_volume`'s data files share: the keys of a field and
-the reading of tables of tags. (Its own module, since `mesh` and `convert` import each other's
-package.)"""
+"""The tables of the input files that `convert`'s mapping files and `from_volume`'s data files
+share: the keys of a field table, and the reading of a table of tags. (Its own module, since
+`mesh` and `convert` import each other's package.)"""
 
 from collections.abc import Mapping
 from typing import Any
 
-#: What a field says about itself; a field needs at least one of them.
-FIELD_INFO_KEYS = ("unit", "values", "description")
+from .standard import FIELD_INFO_KEYS
+
+#: The keys of a ``[fields.<name>]`` table of a mapping file.
 FIELD_KEYS = ("file", "name", "element", *FIELD_INFO_KEYS)
+#: The keys of a field of a `from_volume` data file.
 DATA_FIELD_KEYS = ("array", *FIELD_INFO_KEYS)
 
 

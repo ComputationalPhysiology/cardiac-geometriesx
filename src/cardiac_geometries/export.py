@@ -1,7 +1,6 @@
 """Export a geometry as VTU files, which ParaView reads without extra readers."""
 
 import json
-import logging
 from pathlib import Path
 from typing import Any
 
@@ -10,8 +9,7 @@ import numpy as np
 
 from . import utils
 from .geometry import Geometry
-
-logger = logging.getLogger(__name__)
+from .standard import FIBER_NAMES
 
 PYVISTA_MESSAGE = "Exporting a geometry needs pyvista: pip install cardiac-geometriesx[pyvista]"
 
@@ -35,11 +33,17 @@ def _values(u: dolfinx.fem.Function, n: int) -> np.ndarray:
     """The values of `u` at its first `n` dofs, as a (n, 3) array for a vector (padded with
     zeros in 2D) and a vector of n for a scalar."""
     bs = u.function_space.dofmap.index_map_bs
-    values = u.x.array.reshape(-1, bs)[:n]
+    return _for_vtk(u.x.array.reshape(-1, bs)[:n])
+
+
+def _for_vtk(values: np.ndarray) -> np.ndarray:
+    """`values`, one row per dof or cell, as VTK takes them: a vector of a scalar's values, and
+    (n, 3) rows of a vector's, padded with zeros in 2D."""
+    bs = values.shape[1]
     if bs == 1:
         return np.ascontiguousarray(values[:, 0])
     if bs < 3:
-        values = np.hstack([values, np.zeros((n, 3 - bs), dtype=values.dtype)])
+        values = np.hstack([values, np.zeros((len(values), 3 - bs), dtype=values.dtype)])
     return np.ascontiguousarray(values)
 
 
@@ -70,8 +74,6 @@ def export(geometry: Geometry, outdir: Path) -> list[Path]:
         import pyvista as pv
     except ImportError as e:
         raise ImportError(PYVISTA_MESSAGE) from e
-    if pv is None:  # pragma: no cover
-        raise ImportError(PYVISTA_MESSAGE)
     import dolfinx.plot
 
     outdir = Path(outdir)
@@ -97,7 +99,7 @@ def export(geometry: Geometry, outdir: Path) -> list[Path]:
         volume.cell_data["Cell tags"] = tags
 
     functions: dict[str, dolfinx.fem.Function] = {}
-    for name in ("f0", "s0", "n0"):
+    for name in FIBER_NAMES:
         u = getattr(geometry, name)
         if u is not None:
             functions[name] = u
@@ -113,10 +115,7 @@ def export(geometry: Geometry, outdir: Path) -> list[Path]:
         elif kind == "cells":
             bs = u.function_space.dofmap.index_map_bs
             dofs = u.function_space.dofmap.list[:num_cells, 0]
-            values = u.x.array.reshape(-1, bs)[dofs]
-            if 1 < bs < 3:
-                values = np.hstack([values, np.zeros((num_cells, 3 - bs), dtype=values.dtype)])
-            volume.cell_data[name] = np.ascontiguousarray(values[:, 0] if bs == 1 else values)
+            volume.cell_data[name] = _for_vtk(u.x.array.reshape(-1, bs)[dofs])
         else:
             others[name] = (u, kind)
     save(volume, "volume.vtu")

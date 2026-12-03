@@ -11,6 +11,7 @@ import ufl
 
 from . import check as _check
 from .geometry import IO_BACKEND_SUFFIXES, Geometry
+from .standard import FIBER_NAMES
 
 UNIT_TO_CM = {"m": 1e2, "cm": 1.0, "mm": 1e-1}
 
@@ -81,7 +82,7 @@ def summarize(geometry: Geometry, path: Path | None = None) -> dict[str, Any]:
     hi = np.max(comm.allgather(hi_local.tolist()), axis=0).tolist()
 
     fibres: dict[str, Any] = {}
-    arrays = {n: getattr(geometry, n) for n in ("f0", "s0", "n0")}
+    arrays = {n: getattr(geometry, n) for n in FIBER_NAMES}
     arrays = {n: u for n, u in arrays.items() if u is not None}
     owned = {n: _check._owned(u) for n, u in arrays.items()}
     names = list(owned)
@@ -133,7 +134,8 @@ def summarize(geometry: Geometry, path: Path | None = None) -> dict[str, Any]:
     }
 
 
-def _g(x: float) -> str:
+def _number(x: float) -> str:
+    """`x` to four significant digits."""
     return f"{x:.4g}"
 
 
@@ -141,7 +143,8 @@ def _tags(entries: dict[str, dict[str, int]]) -> list[str]:
     return [f"{n} {e['tag']}: {e['count']}" for n, e in entries.items()]
 
 
-def _rows(label: str, cells: list[str], per_row: int = 4) -> list[str]:
+def _labelled_rows(label: str, cells: list[str], per_row: int = 4) -> list[str]:
+    """`cells` in rows of `per_row`, the first row headed by `label`."""
     if not cells:
         return [f"{label:<8} none"]
     lines = []
@@ -168,23 +171,22 @@ def format_summary(summary: dict[str, Any]) -> str:
 
     m = s["mesh"]
     if unit in UNIT_TO_CM:
-        volume = f"{_g(m['volume'] * UNIT_TO_CM[unit] ** 3)} cm³"
+        volume = f"{_number(m['volume'] * UNIT_TO_CM[unit] ** 3)} cm³"
     else:
-        volume = f"{_g(m['volume'])} <no unit>³"
+        volume = f"{_number(m['volume'])} <no unit>³"
     lines.append(
         f"mesh     {m['cell_type']}, degree {m['degree']}: {m['cells']} cells, "
         f"{m['vertices']} vertices, volume {volume}"
     )
     lo, hi = m["bounds"]
     u = f" {unit}" if unit else ""
-    lines.append(
-        f"         bounds [{', '.join(_g(v) for v in lo)}] to [{', '.join(_g(v) for v in hi)}]{u}"
-    )
-    lines += _rows("facets", _tags(s["facets"]))
+    low, high = (", ".join(_number(v) for v in corner) for corner in (lo, hi))
+    lines.append(f"         bounds [{low}] to [{high}]{u}")
+    lines += _labelled_rows("facets", _tags(s["facets"]))
     total, untagged = s["exterior_facets"], s["untagged_exterior_facets"]
     tagged = "all tagged" if untagged == 0 else f"{untagged} untagged"
     lines.append(f"         {total} exterior facets, {tagged}")
-    lines += _rows("cells", _tags(s["cells"]), per_row=4)
+    lines += _labelled_rows("cells", _tags(s["cells"]), per_row=4)
 
     if s["fibres"]:
         f = s["fibres"]
@@ -205,7 +207,7 @@ def format_summary(summary: dict[str, Any]) -> str:
                 what = ", ".join(f"{k} {v}" for k, v in fld["counts"].items())
             elif "min" in fld:
                 fu = f" {fld['unit']}" if fld.get("unit") else ""
-                what = f"{_g(fld['min'])} to {_g(fld['max'])}{fu}"
+                what = f"{_number(fld['min'])} to {_number(fld['max'])}{fu}"
             else:
                 what = fld.get("description", "")
             lines.append(f"{'fields' if i == 0 else '':<8} {label:<26}{what}")

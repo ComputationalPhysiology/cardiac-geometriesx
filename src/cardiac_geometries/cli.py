@@ -14,6 +14,7 @@ import rich_click as click
 from . import mesh
 from .geometry import DEFAULT_IO_BACKEND, IO_BACKENDS, find_geometry_file, geometry_path
 from .metadata import UNITS
+from .standard import CELLTYPE_SPACES
 
 logger = logging.getLogger(__name__)
 
@@ -2034,7 +2035,7 @@ def export_command(file: Path, outdir: Path | None):
     "--space",
     default="P_1",
     show_default=True,
-    type=click.Choice(["P_1", "DG_0"]),
+    type=click.Choice(list(CELLTYPE_SPACES)),
     help="Function space of the field",
 )
 def celltype_command(file: Path, endo: float, epi: float, space: str):

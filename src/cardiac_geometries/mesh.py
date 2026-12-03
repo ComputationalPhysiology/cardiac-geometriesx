@@ -19,8 +19,9 @@ from structlog import get_logger
 
 from . import utils
 from .geometry import DEFAULT_IO_BACKEND, Geometry, geometry_path, save_geometry
-from .mapping_helpers import DATA_FIELD_KEYS, FIELD_INFO_KEYS, check_field_keys
+from .input_tables import DATA_FIELD_KEYS, check_field_keys
 from .metadata import UNITS
+from .standard import FIBER_NAMES, FIELD_INFO_KEYS
 
 meta = metadata("cardiac-geometriesx")
 __version__ = meta["Version"]
@@ -2313,9 +2314,6 @@ def _cell_regions(
         del markers[name]
     markers.update({name: (tag, 3) for tag, name in names.items()})
     return values
-
-
-FIBER_NAMES = ("f0", "s0", "n0")
 
 
 def _array_names(volume: Path, comm: MPI.Comm) -> tuple[list[str], list[str]]:
