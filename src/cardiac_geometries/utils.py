@@ -137,6 +137,14 @@ def handle_mesh_name(mesh_name: str = "") -> Path:
 
 
 def json_serial(obj):
+    """``default=`` of ``json.dump``: numpy integers, floats and bools stay numbers, arrays
+    become lists, and anything else is written as its string."""
+    if isinstance(obj, np.bool_):
+        return bool(obj)
+    if isinstance(obj, np.integer):
+        return int(obj)
+    if isinstance(obj, np.floating):
+        return float(obj)
     if isinstance(obj, (np.ndarray)):
         return obj.tolist()
     else:

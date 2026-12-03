@@ -8,6 +8,7 @@ from typing import Any
 import dolfinx
 import numpy as np
 
+from . import utils
 from .geometry import Geometry
 
 logger = logging.getLogger(__name__)
@@ -142,16 +143,6 @@ def export(geometry: Geometry, outdir: Path) -> list[Path]:
             save(grid, f"{name}.vtu")
 
     markers_file = outdir / "markers.json"
-    markers_file.write_text(json.dumps(geometry.markers, default=_json))
+    markers_file.write_text(json.dumps(geometry.markers, default=utils.json_serial))
     written.append(markers_file)
     return written
-
-
-def _json(obj: Any) -> Any:
-    if isinstance(obj, np.integer):
-        return int(obj)
-    if isinstance(obj, np.floating):
-        return float(obj)
-    if isinstance(obj, np.ndarray):
-        return obj.tolist()
-    raise TypeError(f"Cannot serialise {type(obj)}")

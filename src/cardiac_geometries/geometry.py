@@ -40,11 +40,16 @@ def geometry_path(folder: str | Path, backend: str = DEFAULT_IO_BACKEND) -> Path
 
 def find_geometry_file(folder: str | Path) -> Path | None:
     """The geometry file in `folder`: ``geometry.h5``, else ``geometry.bp``, else None."""
-    for backend in ("h5py", "adios2"):
-        path = geometry_path(folder, backend)
-        if path.exists():
-            return path
-    return None
+    found = [
+        path
+        for path in (geometry_path(folder, backend) for backend in ("h5py", "adios2"))
+        if path.exists()
+    ]
+    if len(found) > 1:
+        logger.warning(
+            f"{folder} holds both {found[0].name} and {found[1].name}; reading {found[0].name}"
+        )
+    return found[0] if found else None
 
 
 def infer_io_backend(path: str | Path) -> str:
@@ -128,10 +133,14 @@ def load_additional_data(
     mesh: dolfinx.mesh.Mesh,
     backend: str | None = None,
 ) -> dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function]:
-    """Read the ``additional_data`` of the format-0 file `path`, which
-    ``additional_data_<stem>.json`` beside it describes."""
-    backend = backend or infer_io_backend(path)
-    attributes = _read_json(additional_data_path(path), mesh.comm)
+    """Read the ``additional_data`` of the file `path`, which its metadata describes (format 1)
+    or ``additional_data_<stem>.json`` beside it (format 0)."""
+    backend = check_io_backend(backend or infer_io_backend(path))
+    document = read_metadata(path, mesh.comm, backend)
+    if document is None:
+        attributes = _read_json(additional_data_path(path), mesh.comm)
+    else:
+        attributes = document["additional_data"]
     return _read_additional_data(attributes, path, mesh, backend)[0]
 
 
@@ -208,6 +217,8 @@ def save_geometry(
             microstructure[name] = utils.element2array(u.ufl_element())
 
     data_info = additional_data_info or {}
+    for name in data_info.keys() - (additional_data or {}).keys():
+        logger.warning(f"Not saving the info of {name!r}, which has no data in additional_data")
     additional_data_attributes: dict[str, dict[str, Any]] = {}
     for name, data in (additional_data or {}).items():
         attributes: dict[str, Any]
@@ -594,6 +605,11 @@ class Geometry:
             try:
                 io4dolfinx.read_function(u=f, filename=path, name=name, backend=backend)
             except KeyError:
+                if file_format >= 1:
+                    raise KeyError(
+                        f"{path} lists the fibre {name!r} in its metadata, but holds no "
+                        "such function: the file is corrupt"
+                    ) from None
                 continue
             else:
                 functions[name] = f
@@ -786,6 +802,11 @@ class Geometry:
             n0 = None
 
         self.info["rotation_matrix"] = R_matrix.tolist()
+        if self.additional_data:
+            logger.warning(
+                "rotate does not carry additional_data over: dropping "
+                f"{', '.join(map(repr, self.additional_data))}"
+            )
 
         return Geometry(
             mesh=mesh_rotated,
@@ -799,5 +820,5 @@ class Geometry:
             n0=n0,
             info=self.info,
             unit=self.unit,
-            additional_data_info=self.additional_data_info,
+            additional_data_info={},
         )

@@ -469,7 +469,6 @@ def ukb(
             comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
         )
     info = {
-        "unit": "mm",
         "mode": mode,
         "std": std,
         "case": case,
@@ -637,7 +636,6 @@ def biv_ellipsoid(
     outdir = Path(outdir)
     mesh_name = outdir / "biv_ellipsoid.msh"
     info = {
-        "unit": unit,
         "char_length": char_length,
         "base_cut_z": base_cut_z,
         "box_size": box_size,
@@ -837,7 +835,6 @@ def lv_ellipsoid(
     outdir = Path(outdir)
     mesh_name = outdir / "lv_ellipsoid.msh"
     info = {
-        "unit": unit,
         "r_short_endo": r_short_endo,
         "r_short_epi": r_short_epi,
         "r_long_endo": r_long_endo,
@@ -1077,7 +1074,6 @@ def lv_ellipsoid_2D(
     outdir = Path(outdir)
     mesh_name = outdir / "lv_ellipsoid_2D.msh"
     info = {
-        "unit": unit,
         "r_short_endo": r_short_endo,
         "r_short_epi": r_short_epi,
         "r_long_endo": r_long_endo,
@@ -1326,7 +1322,6 @@ def slab(
     outdir = Path(outdir)
     mesh_name = outdir / "slab.msh"
     info = {
-        "unit": unit,
         "Lx": lx,
         "Ly": ly,
         "Lz": lz,
@@ -1374,6 +1369,7 @@ def slab(
             dx=dx,
             ghost_mode=ghost_mode,
             io_backend=io_backend,
+            unit=unit,
         )
 
     else:
@@ -1491,7 +1487,6 @@ def slab_in_bath(
     outdir = Path(outdir)
     mesh_name = outdir / "slab_in_bath.msh"
     info = {
-        "unit": unit,
         "lx": lx,
         "ly": ly,
         "lz": lz,
@@ -1633,7 +1628,6 @@ def cylinder(
     outdir = Path(outdir)
     mesh_name = outdir / "cylinder.msh"
     info = {
-        "unit": unit,
         "r_inner": r_inner,
         "r_outer": r_outer,
         "height": height,
@@ -1795,7 +1789,6 @@ def cylinder_elliptical(
     outdir = Path(outdir)
     mesh_name = outdir / "cylinder.msh"
     info = {
-        "unit": unit,
         "r_inner_x": r_inner_x,
         "r_inner_y": r_inner_y,
         "r_outer_x": r_outer_x,
@@ -1958,7 +1951,6 @@ def cylinder_racetrack(
     outdir = Path(outdir)
     mesh_name = outdir / "cylinder_racetrack.msh"
     info = {
-        "unit": unit,
         "r_inner": r_inner,
         "r_outer": r_outer,
         "height": height,
@@ -2142,7 +2134,6 @@ def cylinder_D_shaped(
     outdir = Path(outdir)
     mesh_name = outdir / "cylinder_D_shaped.msh"
     info = {
-        "unit": unit,
         "r_inner": r_inner,
         "r_outer": r_outer,
         "height": height,
@@ -2597,7 +2588,6 @@ def from_volume(
     cfun = dolfinx.mesh.meshtags(mesh, tdim, cells, cell_values)
     ffun.name, cfun.name = "Facet tags", "Cell tags"
     info = {
-        "unit": unit,
         "mesh_type": "from_volume",
         "volume": str(volume),
         "rule_data": list(rule_data or []),

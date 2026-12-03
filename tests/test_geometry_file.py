@@ -533,3 +533,107 @@ def test_find_geometry_file(tmp_path):
     assert geometry.find_geometry_file(tmp_path) == tmp_path / "geometry.bp"
     (tmp_path / "geometry.h5").touch()
     assert geometry.find_geometry_file(tmp_path) == tmp_path / "geometry.h5"
+
+
+def test_find_geometry_file_warns_when_a_folder_holds_both(tmp_path, caplog):
+    (tmp_path / "geometry.bp").mkdir()
+    (tmp_path / "geometry.h5").touch()
+    with caplog.at_level("WARNING"):
+        assert geometry.find_geometry_file(tmp_path) == tmp_path / "geometry.h5"
+    assert "geometry.h5" in caplog.text and "geometry.bp" in caplog.text
+    caplog.clear()
+    (tmp_path / "geometry.h5").unlink()
+    with caplog.at_level("WARNING"):
+        geometry.find_geometry_file(tmp_path)
+    assert caplog.text == ""
+
+
+def test_json_serial_keeps_numpy_scalars_as_numbers():
+    import json
+
+    doc = {
+        "a": np.int32(40),
+        "b": np.int64(3),
+        "c": np.float32(0.5),
+        "d": np.bool_(True),
+        "e": np.arange(3),
+        "f": Path("x"),
+    }
+    back = json.loads(json.dumps(doc, default=utils.json_serial))
+    assert back == {"a": 40, "b": 3, "c": 0.5, "d": True, "e": [0, 1, 2], "f": "x"}
+    assert isinstance(back["a"], int) and isinstance(back["d"], bool)
+
+
+def test_numpy_marker_tags_round_trip_as_ints(tmp_path):
+    comm = MPI.COMM_WORLD
+    path = comm.bcast(tmp_path, root=0) / "geometry.h5"
+    geo = make_cube_geometry(comm)
+    geo.markers = {"EPI": (np.int32(40), np.int32(2)), "Wall": (np.int32(1), np.int32(3))}
+    geo.save(path)
+    new = Geometry.from_file(comm, path)
+    assert new.markers == {"EPI": [40, 2], "Wall": [1, 3]}
+    assert all(isinstance(v, int) for tag in new.markers.values() for v in tag)
+
+
+def test_load_additional_data_reads_a_format1_file(tmp_path):
+    comm = MPI.COMM_WORLD
+    path = comm.bcast(tmp_path, root=0) / "geometry.h5"
+    geo = make_cube_geometry(comm)
+    geo.save(path)
+    new = Geometry.from_file(comm, path)
+    data = geometry.load_additional_data(path, new.mesh)
+    assert set(data) == {"celltype", "activation_time"}
+    assert np.allclose(data["celltype"].x.array, new.additional_data["celltype"].x.array)
+
+
+def test_load_additional_data_reads_a_format0_file(tmp_path):
+    comm = MPI.COMM_WORLD
+    path = comm.bcast(tmp_path, root=0) / "geometry.h5"
+    geo = make_cube_geometry(comm, fields=False)
+    geo.additional_data = {"extra": geo.f0}
+    write_format0(path, geo)
+    new = Geometry.from_file(comm, path)
+    assert new.file_format == 0
+    assert set(geometry.load_additional_data(path, new.mesh)) == {"extra"}
+
+
+def test_save_warns_about_info_without_data(tmp_path, caplog):
+    comm = MPI.COMM_WORLD
+    path = comm.bcast(tmp_path, root=0) / "geometry.h5"
+    geo = make_cube_geometry(comm)
+    geo.additional_data_info["ghost"] = {"unit": "ms"}
+    with caplog.at_level("WARNING"):
+        geo.save(path)
+    assert "ghost" in caplog.text
+    assert "ghost" not in Geometry.from_file(comm, path).additional_data_info
+
+
+def test_a_format1_fibre_that_cannot_be_read_is_an_error(tmp_path):
+    comm = MPI.COMM_WORLD
+    path = comm.bcast(tmp_path, root=0) / "geometry.h5"
+    geo = make_cube_geometry(comm, fields=False)
+    geo.save(path)
+    document = metadata.read_metadata(path, comm, "h5py")
+    assert document is not None and "f0" in document["microstructure"]
+    # a file whose metadata lists a fibre that it does not hold
+    bare = comm.bcast(tmp_path, root=0) / "bare.h5"
+    make_cube_geometry(comm, fibres=False, fields=False).save(bare)
+    metadata.write_metadata(bare, comm, document, "h5py")
+    with pytest.raises(KeyError):
+        Geometry.from_file(comm, bare)
+
+
+def test_rotate_warns_about_the_data_it_drops(tmp_path, caplog):
+    comm = MPI.COMM_WORLD
+    geo = make_cube_geometry(comm)
+    mesh = geo.mesh
+    tdim = mesh.topology.dim
+    idx = geo.ffun.indices
+    mid = dolfinx.mesh.compute_midpoints(mesh, tdim - 1, idx)
+    values = np.where(mid[:, 0] < 1e-9, 41, geo.ffun.values).astype(np.int32)
+    geo.ffun = dolfinx.mesh.meshtags(mesh, tdim - 1, idx, values)
+    geo.markers["BASE"] = (41, 2)
+    with caplog.at_level("WARNING"):
+        rotated = geo.rotate(target_normal=np.array([0.0, 0.0, 1.0]), base_marker="BASE")
+    assert "celltype" in caplog.text and "activation_time" in caplog.text
+    assert rotated.additional_data == {}

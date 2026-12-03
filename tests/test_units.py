@@ -30,6 +30,9 @@ def test_generators_record_their_default_unit(name, kwargs, unit, tmp_path):
     geo = getattr(cgmesh, name)(path, **kwargs)
     assert geo.unit == unit
     assert Geometry.from_file(MPI.COMM_WORLD, path / "geometry.h5").unit == unit
+    # the unit sits at the top level of the file, not in info
+    assert "unit" not in Geometry.from_file(MPI.COMM_WORLD, path / "geometry.h5").info
+    assert "unit" not in geo.info
 
 
 def test_generator_takes_another_unit(tmp_path):
@@ -68,3 +71,16 @@ def test_cli_from_volume_needs_a_unit(shell, tmp_path):
         args += ["--surface", f"{name}={file}"]
     res = CliRunner().invoke(cli.app, ["from-volume", *args])
     assert res.exit_code != 0
+
+
+def test_slab_passes_its_unit_to_slab_dolfinx(tmp_path, monkeypatch):
+    seen = {}
+    real = cgmesh.slab_dolfinx
+
+    def spy(**kwargs):
+        seen.update(kwargs)
+        return real(**kwargs)
+
+    monkeypatch.setattr(cgmesh, "slab_dolfinx", spy)
+    cgmesh.slab(bcast(tmp_path), dx=2.0, unit="cm", use_dolfinx=True)
+    assert seen["unit"] == "cm"
