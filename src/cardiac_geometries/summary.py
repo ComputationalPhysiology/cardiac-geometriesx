@@ -28,7 +28,8 @@ def _tag_counts(
     mesh = geometry.mesh
     mesh.topology.create_entities(dim)
     n_owned = mesh.topology.index_map(dim).size_local
-    values = np.empty(0, dtype=np.int32)
+    # Any integer dtype: dolfinx nightly types MeshTags.values wider than int32
+    values: np.ndarray = np.empty(0, dtype=np.int32)
     if tags is not None:
         values = tags.values[tags.indices < n_owned]
     out = {}
