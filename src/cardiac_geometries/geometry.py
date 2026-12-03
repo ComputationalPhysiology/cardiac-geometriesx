@@ -191,6 +191,8 @@ def save_geometry(
         (vfun, "Vertex tags"),
     ):
         if tags is not None:
+            # The tags of edges need the edges, which writing a mesh to XDMF used to create
+            mesh.topology.create_entities(tags.dim)
             io4dolfinx.write_meshtags(
                 meshtags=tags,
                 mesh=mesh,

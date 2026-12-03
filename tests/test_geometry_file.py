@@ -478,7 +478,7 @@ def test_generators_call_nothing_deprecated(name, tmp_path):
     out = MPI.COMM_WORLD.bcast(tmp_path, root=0) / "out"
     with warnings.catch_warnings():
         warnings.filterwarnings("error", message=".*(from_folder|save_folder).*")
-        res = CliRunner().invoke(getattr(cli, name), [str(out)])
+        res = CliRunner().invoke(getattr(cli, name), [str(out), "--no-export"])
     assert res.exit_code == 0, res.output
     assert (out / "geometry.h5").exists()
 

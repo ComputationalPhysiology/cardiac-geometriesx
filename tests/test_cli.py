@@ -23,6 +23,13 @@ try:
 except ImportError:
     HAS_UKB = False
 
+try:
+    import pyvista  # noqa: F401
+
+    HAS_PYVISTA = True
+except ImportError:
+    HAS_PYVISTA = False
+
 MPI_SIZE = MPI.COMM_WORLD.size
 
 
@@ -185,7 +192,7 @@ def test_ukb(tmp_path: Path, case: str, clipped: bool, geometry: str):
     assert res.exit_code == 0
     assert path.is_dir()
 
-    assert (path / "mesh.xdmf").exists()
+    assert not (path / "mesh.xdmf").exists()
     if clipped:
         assert (path / f"{case}_clipped.msh").exists()
     else:
@@ -448,8 +455,10 @@ def test_script_higher_order(order, script, tmp_path: Path):
     assert mesh_order(geo.mesh) == order
     assert geo.info["order"] == order
     assert geo.f0 is not None
-    # XDMF only supports meshes of order at most 2
-    assert (path / "mesh.xdmf").exists() == (order == 2)
+    assert not (path / "mesh.xdmf").exists()
+    if MPI_SIZE == 1 and HAS_PYVISTA:
+        # The export writes the mesh on its own geometry degree, however high
+        assert (path / "viz" / "volume.vtu").exists()
 
 
 @pytest.mark.skipif(not HAS_LDRB, reason="LDRB atlas is not installed")

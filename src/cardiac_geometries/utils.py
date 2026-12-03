@@ -192,6 +192,7 @@ def gmsh2dolfin(
     rank: int = 0,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     gdim: int = 3,
+    write_xdmf: bool = True,
 ) -> GMshGeometry:
     logger.debug(f"Convert file {msh_file} to dolfin")
     outdir = Path(msh_file).parent
@@ -257,7 +258,8 @@ def gmsh2dolfin(
         et.name = "Edge tags"
     vt.name = "Vertex tags"
 
-    save_mesh_to_xdmf(comm, outdir / "mesh.xdmf", mesh, ct, ft, et, vt)
+    if write_xdmf:
+        save_mesh_to_xdmf(comm, outdir / "mesh.xdmf", mesh, ct, ft, et, vt)
 
     return GMshGeometry(mesh, ct, ft, et, vt, markers)
 

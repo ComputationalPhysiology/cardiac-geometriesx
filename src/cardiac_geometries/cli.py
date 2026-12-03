@@ -1,3 +1,4 @@
+import functools
 import json
 import logging
 import math
@@ -40,6 +41,51 @@ io_backend_option = click.option(
     ),
     show_default=True,
 )
+
+
+def export_option(command):
+    """Add ``--export/--no-export`` to a generator command, and after it ran, export the
+    geometry it wrote into ``OUTDIR/viz/`` (a warning instead, and still exit code 0, without
+    pyvista or on more than one rank)."""
+
+    @functools.wraps(command)
+    def wrapper(*args, export: bool = True, **kwargs):
+        command(*args, **kwargs)
+        if export:
+            _export_generated(Path(kwargs["outdir"]), kwargs.get("io_backend", DEFAULT_IO_BACKEND))
+
+    return click.option(
+        "--export/--no-export",
+        default=True,
+        show_default=True,
+        help="Write VTU files for ParaView into OUTDIR/viz/",
+    )(wrapper)
+
+
+def _export_generated(outdir: Path, io_backend: str) -> None:
+    from .export import PYVISTA_MESSAGE, export
+    from .geometry import Geometry
+
+    comm = MPI.COMM_WORLD
+    if comm.size > 1:
+        if comm.rank == 0:
+            logger.warning(
+                "Not exporting for ParaView on more than one rank. "
+                f"Run `geox export {geometry_path(outdir, io_backend)}` on one process."
+            )
+        return
+    try:
+        import pyvista  # noqa: F401
+    except ImportError:
+        has_pyvista = False
+    else:
+        has_pyvista = True
+    if not has_pyvista:
+        logger.warning(f"Not exporting for ParaView. {PYVISTA_MESSAGE}")
+        return
+    path = geometry_path(outdir, io_backend)
+    geo = Geometry.from_file(comm=comm, path=path)
+    export(geo, outdir / "viz")
 
 
 def unit_option(default: str | None = None, required: bool = False):
@@ -231,6 +277,7 @@ def app():
     ),
 )
 @io_backend_option
+@export_option
 def ukb(
     outdir: Path | str,
     mode: int = -1,
@@ -324,6 +371,7 @@ def ukb(
 @click.option("--fiber-space", default="P_1", type=str, help="Fiber space", show_default=True)
 @unit_option(required=True)
 @io_backend_option
+@export_option
 def from_volume(
     outdir: str,
     volume: str,
@@ -493,6 +541,7 @@ def from_volume(
 )
 @unit_option("mm")
 @io_backend_option
+@export_option
 def lv_ellipsoid(
     outdir: Path,
     r_short_endo: float = 7.0,
@@ -664,6 +713,7 @@ def lv_ellipsoid(
 )
 @unit_option("mm")
 @io_backend_option
+@export_option
 def lv_ellipsoid_2D(
     outdir: Path,
     r_short_endo: float = 7.0,
@@ -859,6 +909,7 @@ def lv_ellipsoid_2D(
 )
 @unit_option("cm")
 @io_backend_option
+@export_option
 def biv_ellipsoid(
     outdir: Path,
     char_length: float = 0.4,  # cm
@@ -1000,6 +1051,7 @@ def biv_ellipsoid(
 )
 @unit_option("mm")
 @io_backend_option
+@export_option
 def slab(
     outdir: Path,
     lx: float = 20.0,
@@ -1115,6 +1167,7 @@ def slab(
 )
 @unit_option()
 @io_backend_option
+@export_option
 def slab_in_bath(
     outdir: Path,
     lx: float = 1.0,
@@ -1249,6 +1302,7 @@ def slab_in_bath(
 )
 @unit_option("mm")
 @io_backend_option
+@export_option
 def cylinder(
     outdir: Path,
     char_length: float = 5.0,
@@ -1379,6 +1433,7 @@ def cylinder(
 )
 @unit_option("mm")
 @io_backend_option
+@export_option
 def cylinder_elliptical(
     outdir: Path,
     char_length: float = 10.0,
@@ -1524,6 +1579,7 @@ def cylinder_elliptical(
 )
 @unit_option("mm")
 @io_backend_option
+@export_option
 def cylinder_racetrack(
     outdir: Path,
     char_length: float = 10.0,
@@ -1687,6 +1743,7 @@ def cylinder_racetrack(
 )
 @unit_option("mm")
 @io_backend_option
+@export_option
 def cylinder_D_shaped(
     outdir: Path,
     char_length: float = 10.0,
@@ -1891,6 +1948,33 @@ def convert_command(source: Path, out: Path, mapping: Path):
     click.echo(f"Wrote {out}")
 
 
+@click.command(name="export", help="Write VTU files of a geometry file for ParaView")
+@click.argument("file", required=True, type=click.Path(exists=True, dir_okay=True))
+@click.option(
+    "-o",
+    "--outdir",
+    type=click.Path(file_okay=False),
+    default=None,
+    help="Folder of the VTU files, by default <file's folder>/<stem>-viz",
+)
+def export_command(file: Path, outdir: Path | None):
+    from .export import export
+    from .geometry import Geometry
+
+    comm = MPI.COMM_WORLD
+    file = Path(file)
+    if comm.size > 1:
+        raise click.ClickException("export works in serial: run it on one process")
+    folder = Path(outdir) if outdir is not None else file.parent / f"{file.stem}-viz"
+    geo = Geometry.from_file(comm=comm, path=file)
+    try:
+        written = export(geo, folder)
+    except ImportError as e:
+        raise click.ClickException(str(e)) from e
+    for path in written:
+        click.echo(str(path))
+
+
 @click.command(name="celltype", help="Compute the transmural cell type into a geometry file")
 @click.argument("file", required=True, type=click.Path(exists=True, dir_okay=True))
 @click.option("--endo", default=0.3, show_default=True, help="Endocardial fraction of the wall")
@@ -1953,6 +2037,7 @@ def celltype_command(file: Path, endo: float, epi: float, space: str):
 app.add_command(check_command)
 app.add_command(celltype_command)
 app.add_command(convert_command)
+app.add_command(export_command)
 app.add_command(inspect_command)
 app.add_command(lv_ellipsoid)
 app.add_command(lv_ellipsoid_2D)

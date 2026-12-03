@@ -462,7 +462,9 @@ def ukb(
         mesh_name = outdir / f"{case}.msh"
 
     with dolfinx.common.Timer(TIMER_READ_MESH):
-        gmsh_geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode)
+        gmsh_geometry = utils.gmsh2dolfin(
+            comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
+        )
     info = {
         "unit": "mm",
         "mode": mode,
@@ -517,15 +519,6 @@ def ukb(
         fibers = microstructure._asdict()
 
     with dolfinx.common.Timer(TIMER_SAVE):
-        if system is not None and not fiber_space.startswith("Q"):
-            # Cannot visualize Quadrature spaces yet
-            for k, v in system._asdict().items():
-                if v is None:
-                    continue
-                logger.debug(f"Write {k}: {v}")
-                with dolfinx.io.VTXWriter(comm, outdir / f"{k}-viz.bp", [v], engine="BP4") as vtx:
-                    vtx.write(0.0)
-
         save_geometry(
             unit="mm",
             path=geometry_path(outdir, io_backend),
@@ -693,7 +686,9 @@ def biv_ellipsoid(
             order=order,
         )
     comm.barrier()
-    geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode)
+    geometry = utils.gmsh2dolfin(
+        comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
+    )
 
     if comm.rank == 0:
         with open(outdir / "markers.json", "w") as f:
@@ -888,7 +883,9 @@ def lv_ellipsoid(
         )
     comm.barrier()
 
-    geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode)
+    geometry = utils.gmsh2dolfin(
+        comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
+    )
 
     kwargs: dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function | None] = {"cfun": geometry.cfun}
     if aha:
@@ -902,22 +899,6 @@ def lv_ellipsoid(
             dmu_factor=dmu_factor,
         )
         aha_func.name = "Cell tags"
-
-        fname = outdir / "mesh.xdmf"
-        fname.unlink(missing_ok=True)
-        fname.with_suffix(".h5").unlink(missing_ok=True)
-        comm.barrier()
-        from .utils import save_mesh_to_xdmf
-
-        save_mesh_to_xdmf(
-            comm=comm,
-            fname=fname,
-            mesh=geometry.mesh,
-            ct=aha_func,
-            ft=geometry.ffun,
-            et=geometry.efun,
-            vt=geometry.vfun,
-        )
 
         kwargs["cfun"] = aha_func
 
@@ -947,7 +928,6 @@ def lv_ellipsoid(
             r_long_epi=r_long_epi,
             alpha_endo=fiber_angle_endo,
             alpha_epi=fiber_angle_epi,
-            outdir=outdir,
         )
         kwargs["f0"] = system.f0
         kwargs["s0"] = system.s0
@@ -1141,7 +1121,9 @@ def lv_ellipsoid_2D(
         )
     comm.barrier()
 
-    geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, gdim=2)
+    geometry = utils.gmsh2dolfin(
+        comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, gdim=2, write_xdmf=False
+    )
 
     if comm.rank == 0:
         with open(outdir / "markers.json", "w") as f:
@@ -1162,7 +1144,6 @@ def lv_ellipsoid_2D(
             r_long_epi=r_long_epi,
             alpha_endo=fiber_angle_endo,
             alpha_epi=fiber_angle_epi,
-            outdir=outdir,
             transmural="analytic",
         )
         f0, s0, n0 = system.f0, system.s0, system.n0
@@ -1252,10 +1233,6 @@ def slab_dolfinx(
         "Z0": (5, 2),
         "Z1": (6, 2),
     }
-
-    with dolfinx.io.XDMFFile(comm, outdir / "mesh.xdmf", "w") as xdmf:
-        xdmf.write_mesh(mesh)
-        xdmf.write_meshtags(ft, mesh.geometry)
 
     save_geometry(
         unit=unit,
@@ -1397,7 +1374,9 @@ def slab(
         )
 
     else:
-        geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode)
+        geometry = utils.gmsh2dolfin(
+            comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
+        )
 
     if comm.rank == 0:
         with open(outdir / "markers.json", "w") as f:
@@ -1415,7 +1394,6 @@ def slab(
             function_space=fiber_space,
             alpha_endo=fiber_angle_endo,
             alpha_epi=fiber_angle_epi,
-            outdir=outdir,
         )
         fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
 
@@ -1548,7 +1526,9 @@ def slab_in_bath(
             order=order,
         )
 
-    geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode)
+    geometry = utils.gmsh2dolfin(
+        comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
+    )
 
     if comm.rank == 0:
         with open(outdir / "markers.json", "w") as f:
@@ -1692,7 +1672,9 @@ def cylinder(
         )
     comm.barrier()
 
-    geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode)
+    geometry = utils.gmsh2dolfin(
+        comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
+    )
 
     if comm.rank == 0:
         with open(outdir / "markers.json", "w") as f:
@@ -1709,7 +1691,6 @@ def cylinder(
             r_outer=r_outer,
             alpha_endo=fiber_angle_endo,
             alpha_epi=fiber_angle_epi,
-            outdir=outdir,
         )
         fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
 
@@ -1852,7 +1833,7 @@ def cylinder_elliptical(
         )
     comm.barrier()
 
-    geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name)
+    geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, write_xdmf=False)
 
     if comm.rank == 0:
         with open(outdir / "markers.json", "w") as f:
@@ -1871,7 +1852,6 @@ def cylinder_elliptical(
             r_outer_y=r_outer_y,
             alpha_endo=fiber_angle_endo,
             alpha_epi=fiber_angle_epi,
-            outdir=outdir,
         )
 
         fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
@@ -2021,7 +2001,9 @@ def cylinder_racetrack(
 
     comm.barrier()
 
-    geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode)
+    geometry = utils.gmsh2dolfin(
+        comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
+    )
 
     if comm.rank == 0:
         with open(outdir / "markers.json", "w") as f:
@@ -2038,7 +2020,6 @@ def cylinder_racetrack(
             r_outer=r_outer,
             alpha_endo=fiber_angle_endo,
             alpha_epi=fiber_angle_epi,
-            outdir=outdir,
         )
 
         fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
@@ -2223,7 +2204,9 @@ def cylinder_D_shaped(
 
     comm.barrier()
 
-    geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode)
+    geometry = utils.gmsh2dolfin(
+        comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
+    )
 
     if comm.rank == 0:
         with open(outdir / "markers.json", "w") as f:
@@ -2240,7 +2223,6 @@ def cylinder_D_shaped(
             r_outer=r_outer,
             alpha_endo=fiber_angle_endo,
             alpha_epi=fiber_angle_epi,
-            outdir=outdir,
         )
 
         fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
