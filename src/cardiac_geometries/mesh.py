@@ -19,6 +19,7 @@ from structlog import get_logger
 
 from . import utils
 from .geometry import DEFAULT_IO_BACKEND, Geometry, geometry_path, save_geometry
+from .mapping_helpers import DATA_FIELD_KEYS, FIELD_INFO_KEYS, check_field_keys
 from .metadata import UNITS
 
 meta = metadata("cardiac-geometriesx")
@@ -2324,7 +2325,6 @@ def _cell_regions(
 
 
 FIBER_NAMES = ("f0", "s0", "n0")
-FIELD_ENTRY_KEYS = ("array", "unit", "values", "description")
 
 
 def _array_names(volume: Path, comm: MPI.Comm) -> tuple[list[str], list[str]]:
@@ -2345,6 +2345,13 @@ def _array_names(volume: Path, comm: MPI.Comm) -> tuple[list[str], list[str]]:
     return names
 
 
+def _no_array(what: str, name: str, arrays: tuple[list[str], list[str]]) -> ValueError:
+    return ValueError(
+        f"{what}: the volume has no array {name!r}. Its point data are "
+        f"{', '.join(arrays[0]) or 'none'}; its cell data are {', '.join(arrays[1]) or 'none'}"
+    )
+
+
 def _read_array(
     volume: Path,
     name: str,
@@ -2358,17 +2365,12 @@ def _read_array(
     """
     import io4dolfinx
 
-    point_names, cell_names = arrays
-    if name in point_names:
+    if name in arrays[0]:
         reader = io4dolfinx.read_point_data
-    elif name in cell_names:
+    elif name in arrays[1]:
         reader = io4dolfinx.read_cell_data
     else:
-        raise ValueError(
-            f"{what}: the volume has no array {name!r}. Its point data are "
-            f"{', '.join(point_names) or 'none'}; its cell data are "
-            f"{', '.join(cell_names) or 'none'}"
-        )
+        raise _no_array(what, name, arrays)
     return reader(Path(volume), name, mesh, backend="pyvista")
 
 
@@ -2390,13 +2392,11 @@ def _check_volume_data(
             f"fibers has {', '.join(map(repr, unknown))}; the names are {', '.join(FIBER_NAMES)}"
         )
     for name, entry in (fields or {}).items():
-        extra = sorted(set(entry) - set(FIELD_ENTRY_KEYS))
-        if extra:
-            raise ValueError(f"field {name!r} has unknown keys {', '.join(map(repr, extra))}")
+        check_field_keys(name, entry, DATA_FIELD_KEYS, "fields")
         if "array" not in entry:
             raise ValueError(f"field {name!r} lacks array")
-        if not any(k in entry for k in ("unit", "values", "description")):
-            raise ValueError(f"field {name!r} needs one of unit, values or description")
+        if not any(k in entry for k in FIELD_INFO_KEYS):
+            raise ValueError(f"field {name!r} needs one of {', '.join(FIELD_INFO_KEYS)}")
 
 
 def from_volume(
@@ -2530,11 +2530,7 @@ def from_volume(
     )
     for what, name in wanted:
         if name not in arrays[0] and name not in arrays[1]:
-            raise ValueError(
-                f"{what}: the volume has no array {name!r}. Its point data are "
-                f"{', '.join(arrays[0]) or 'none'}; its cell data are "
-                f"{', '.join(arrays[1]) or 'none'}"
-            )
+            raise _no_array(what, name, arrays)
     # Double precision whatever the file stores (e.g. legacy VTK in float32): the fiber methods
     # need it
     with dolfinx.common.Timer(TIMER_READ_VOLUME):
@@ -2544,6 +2540,25 @@ def from_volume(
     if mesh.topology.cell_name() != "tetrahedron":
         raise ValueError(f"The volume must be a tetrahedral mesh, got {mesh.topology.cell_name()}")
     mesh.geometry.x[:] *= scale
+
+    microstructure_fibers: dict = {}
+    if fibers:
+        with dolfinx.common.Timer(TIMER_READ_POINT_DATA):
+            microstructure_fibers = {
+                k: _read_array(volume, name, mesh, arrays, f"fibers[{k}]")
+                for k, name in fibers.items()
+            }
+        for k, f in microstructure_fibers.items():
+            if f.function_space.value_size != 3:
+                raise ValueError(
+                    f"fibers[{k}]: {fibers[k]!r} has shape {tuple(f.function_space.value_shape)}, "
+                    "a fibre needs 3 components"
+                )
+    additional_data: dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function] = {}
+    additional_data_info: dict[str, dict[str, Any]] = {}
+    for name, entry in (fields or {}).items():
+        additional_data[name] = _read_array(volume, entry["array"], mesh, arrays, f"fields[{name}]")
+        additional_data_info[name] = {k: entry[k] for k in FIELD_INFO_KEYS if k in entry}
 
     tdim = mesh.topology.dim
     mesh.topology.create_connectivity(tdim - 1, tdim)
@@ -2602,20 +2617,6 @@ def from_volume(
         (outdir / "markers.json").write_text(json.dumps(markers, default=utils.json_serial))
         (outdir / "info.json").write_text(json.dumps(info, default=utils.json_serial))
 
-    microstructure_fibers: dict = {}
-    if fibers:
-        with dolfinx.common.Timer(TIMER_READ_POINT_DATA):
-            microstructure_fibers = {
-                k: _read_array(volume, name, mesh, arrays, f"fibers[{k}]")
-                for k, name in fibers.items()
-            }
-    additional_data: dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function] = {}
-    additional_data_info: dict[str, dict[str, Any]] = {}
-    for name, entry in (fields or {}).items():
-        additional_data[name] = _read_array(volume, entry["array"], mesh, arrays, f"fields[{name}]")
-        additional_data_info[name] = {
-            k: entry[k] for k in ("unit", "values", "description") if k in entry
-        }
     if create_fibers:
         from .fibers import ldrb_fibers
 

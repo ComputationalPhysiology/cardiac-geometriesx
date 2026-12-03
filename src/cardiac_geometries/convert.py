@@ -15,10 +15,15 @@ import io4dolfinx
 from . import __version__, utils
 from .check import check, has_errors
 from .geometry import Geometry, infer_io_backend
+from .mapping_helpers import (
+    DATA_FIELD_KEYS,
+    FIELD_KEYS,
+    check_field_keys,
+    tag_map,
+)
 from .metadata import UNITS
 
 MAPPING_KEYS = ("unit", "facets", "cells", "fields", "info")
-FIELD_KEYS = ("file", "name", "element", "unit", "values", "description")
 
 
 def load_mapping(path: Path) -> dict[str, Any]:
@@ -35,14 +40,9 @@ def _validate(mapping: Mapping[str, Any]) -> dict[str, Any]:
             f"A mapping has {', '.join(MAPPING_KEYS)}."
         )
     result = dict(mapping)
-    try:
-        result["cells"] = {int(tag): str(name) for tag, name in mapping.get("cells", {}).items()}
-    except ValueError as e:
-        raise ValueError(f"A tag in [cells] is not an integer: {e}") from e
+    result["cells"] = tag_map(mapping.get("cells", {}))
     for name, field in mapping.get("fields", {}).items():
-        unknown = sorted(set(field) - set(FIELD_KEYS))
-        if unknown:
-            raise ValueError(f"Unknown keys in [fields.{name}]: {', '.join(map(repr, unknown))}")
+        check_field_keys(name, field, FIELD_KEYS, "fields")
         missing = [k for k in ("file", "name", "element") if k not in field]
         if missing:
             raise ValueError(f"[fields.{name}] lacks {', '.join(missing)}")
@@ -50,7 +50,6 @@ def _validate(mapping: Mapping[str, Any]) -> dict[str, Any]:
 
 
 DATA_KEYS = ("cell_tags", "cells", "fibers", "fields")
-DATA_FIELD_KEYS = ("array", "unit", "values", "description")
 
 
 def load_volume_data(path: Path) -> dict[str, Any]:
@@ -67,21 +66,21 @@ def load_volume_data(path: Path) -> dict[str, Any]:
         )
     result: dict[str, Any] = {}
     if "cell_tags" in data:
-        result["cell_tags"] = str(data["cell_tags"])
+        if not isinstance(data["cell_tags"], str):
+            raise ValueError(f"cell_tags must be the name of an array, got {data['cell_tags']!r}")
+        result["cell_tags"] = data["cell_tags"]
     if "cells" in data:
-        try:
-            result["cell_names"] = {int(tag): str(name) for tag, name in data["cells"].items()}
-        except ValueError as e:
-            raise ValueError(f"A tag in [cells] is not an integer: {e}") from e
+        result["cell_names"] = tag_map(data["cells"])
     if "fibers" in data:
-        result["fibers"] = {str(k): str(v) for k, v in data["fibers"].items()}
+        fibers = data["fibers"]
+        if not isinstance(fibers, Mapping) or not all(isinstance(v, str) for v in fibers.values()):
+            raise ValueError(f'[fibers] must be a table of name = "array", got {fibers!r}')
+        result["fibers"] = dict(fibers)
     if "fields" in data:
+        if not isinstance(data["fields"], Mapping):
+            raise ValueError(f"[fields] must hold one table per field, got {data['fields']!r}")
         for name, field in data["fields"].items():
-            unknown = sorted(set(field) - set(DATA_FIELD_KEYS))
-            if unknown:
-                raise ValueError(
-                    f"Unknown keys in [fields.{name}]: {', '.join(map(repr, unknown))}"
-                )
+            check_field_keys(name, field, DATA_FIELD_KEYS, "fields")
         result["fields"] = {name: dict(field) for name, field in data["fields"].items()}
     return result
 

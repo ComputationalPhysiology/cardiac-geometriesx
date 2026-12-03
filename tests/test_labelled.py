@@ -546,12 +546,14 @@ def test_from_volume_data_survives_scale(shell, tmp_path):
 @pytest.mark.parametrize(
     "kwargs, message",
     [
-        ({"cell_tags": "tissue", "cell_names": {1: "LV_WALL"}}, "2"),
-        ({"cell_tags": "tissue"}, "cell_names"),
+        ({"cell_tags": "tissue", "cell_names": {1: "LV_WALL"}}, "no name for the tag"),
+        ({"cell_tags": "tissue"}, "no name for the tag"),
         ({"fibers": {"f0": "fibre_dir"}, "create_fibers": True}, "create_fibers"),
         ({"cell_tags": "nonesuch", "cell_names": {1: "A"}}, "nonesuch"),
-        ({"fields": {"h": {"array": "height"}}}, "h"),
-        ({"fibers": {"q0": "fibre_dir"}}, "q0"),
+        ({"fields": {"h": {"array": "height"}}}, "field 'h' needs one of"),
+        ({"fibers": {"q0": "fibre_dir"}}, "fibers has 'q0'"),
+        ({"fibers": {"f0": "height"}}, "fibers\\[f0\\].*shape.*3 components"),
+        ({"fibers": {"f0": "tissue"}}, "fibers\\[f0\\].*shape.*3 components"),
     ],
 )
 def test_from_volume_refusals(shell, tmp_path, kwargs, message):
@@ -611,3 +613,62 @@ def test_cli_from_volume_data_file_unknown_key(shell, tmp_path):
     res = CliRunner().invoke(cli.app, ["from-volume", *args, "--unit", "mm"])
     assert res.exit_code != 0
     assert "cell_tag" in res.output
+
+
+def test_from_volume_tags_sit_on_the_right_cells(shell, tmp_path):
+    # Per-tag counts survive any permutation of the cells; the tag of each cell must not
+    from dolfinx.mesh import compute_midpoints
+
+    volume, surfaces, _ = shell
+    geo = cgmesh.from_volume(
+        MPI.COMM_WORLD.bcast(tmp_path, root=0),
+        volume,
+        surfaces=surfaces,
+        unit="m",
+        scale=1e-3,
+        cell_tags="tissue",
+        cell_names={1: "LV_WALL", 2: "RV_WALL"},
+        fields={"tissue_field": {"array": "tissue", "description": "the tissue tag as data"}},
+    )
+    mesh = geo.mesh
+    n = mesh.topology.index_map(3).size_local
+    cells = np.arange(n, dtype=np.int32)
+    x = compute_midpoints(mesh, 3, cells)[:, 0]
+    expected = np.where(x < 0, 1, 2)
+    tag = np.zeros(n, dtype=np.int64)
+    tag[geo.cfun.indices[geo.cfun.indices < n]] = geo.cfun.values[geo.cfun.indices < n]
+    field = np.rint(geo.additional_data["tissue_field"].x.array[:n]).astype(np.int64)
+    away = np.abs(x) > 1e-12
+    assert away.sum() > 0.9 * n
+    assert np.array_equal(tag[away], expected[away])
+    assert np.array_equal(field[away], expected[away])
+
+
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        ("[fibers]\nf0 = 3\n", "fibers"),
+        ('fibers = "f0"\n', "fibers"),
+        ('[fields]\nheight = "height"\n', "fields.height"),
+        ('[fields.height]\narray = "height"\nunit = "mm"\nfile = "x"\n', "fields.height"),
+        ("cell_tags = 3\n", "cell_tags"),
+        ('[cells]\nabc = "A"\n', "not an integer"),
+    ],
+)
+def test_cli_from_volume_malformed_data_file(shell, tmp_path, text, message):
+    from cardiac_geometries.convert import load_volume_data
+
+    volume, surfaces, _ = shell
+    path = MPI.COMM_WORLD.bcast(tmp_path, root=0)
+    if MPI.COMM_WORLD.rank == 0:
+        (path / "data.toml").write_text(text)
+    MPI.COMM_WORLD.barrier()
+    with pytest.raises(ValueError, match=message):
+        load_volume_data(path / "data.toml")
+    args = [str(path / "out"), str(volume), "--data", str(path / "data.toml")]
+    for name, file in surfaces.items():
+        args += ["--surface", f"{name}={file}"]
+    res = CliRunner().invoke(cli.app, ["from-volume", *args, "--unit", "mm"])
+    assert res.exit_code != 0
+    assert not isinstance(res.exception, (AttributeError, TypeError))
+    assert message in res.output.replace("\n", " ").replace("│", "")
