@@ -53,7 +53,7 @@ schematically, the file stores the arrays of `cardiac_geometries.utils.element2a
 |---|---|
 | `format` | The version of this standard. A reader refuses a file of a higher format with `FormatError`, naming the version of cardiac-geometriesx that is needed |
 | `unit` | The unit of the coordinates: `"m"`, `"cm"` or `"mm"`. It sits at the top level, not in `info`, because readers need it |
-| `markers` | Each tag name as `[tag, dimension]`: dimension 2 for facets, 3 for cells |
+| `markers` | Each tag name as `[tag, dimension]`: dimension `tdim - 1` for facets, `tdim` for cells (2 and 3 for a 3D mesh) |
 | `microstructure` | The element of each fibre field |
 | `additional_data` | Each other field or tag set: its type (`Function` or `MeshTags`) and element, and what the field is (`unit`, `values`, `description`, `recipe`) |
 | `info` | How the geometry was made. `cardiac_geometry_version` is the version that wrote the file |

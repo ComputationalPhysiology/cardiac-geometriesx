@@ -14,7 +14,7 @@ import io4dolfinx
 
 from . import __version__, utils
 from .check import check, has_errors
-from .geometry import Geometry, infer_io_backend
+from .geometry import Geometry, find_geometry_file, infer_io_backend
 from .mapping_helpers import (
     DATA_FIELD_KEYS,
     FIELD_KEYS,
@@ -185,10 +185,38 @@ def read_field(
         )
     u = dolfinx.fem.Function(V, name=name)
     try:
-        io4dolfinx.read_function(u=u, filename=path, name=source_name, backend=backend)
+        times = io4dolfinx.read_timestamps(path, MPI.COMM_SELF, source_name, backend=backend)
+        io4dolfinx.read_function(
+            u=u, filename=path, name=source_name, backend=backend, time=times[0]
+        )
     except Exception as e:
         raise ValueError(f"The {where} could not be read: {type(e).__name__}: {e}") from e
     return u
+
+
+def _is_folder(source: Path) -> bool:
+    """An old folder, as opposed to a geometry file. An adios2 file is a directory too, so a
+    directory with a ``.bp`` suffix, or with a suffix and no geometry file inside, is a file."""
+    if not source.is_dir():
+        return False
+    if source.suffix.lower() == ".bp":
+        return False
+    return find_geometry_file(source) is not None or not source.suffix
+
+
+def _refuse_to_delete_the_source(source: Path, out: Path) -> None:
+    """Saving `out` deletes the geometry file of the other backend with the same stem, and
+    the JSON files of that stem, so it must not be the source's geometry file."""
+    src_file = find_geometry_file(source) if _is_folder(source) else source
+    if src_file is None:
+        return
+    src_file, out = src_file.resolve(), out.resolve()
+    same_stem = out.parent == src_file.parent and out.stem == src_file.stem
+    if out == src_file or same_stem:
+        raise ValueError(
+            f"Saving {out.name} would delete the source's file {src_file.name} in "
+            f"{src_file.parent}: write the result under another name or folder"
+        )
 
 
 def convert(
@@ -205,12 +233,13 @@ def convert(
     if comm.size > 1:
         raise RuntimeError("convert runs on one rank; run it without mpirun")
     source, out = Path(source), Path(out)
+    _refuse_to_delete_the_source(source, out)
     if isinstance(mapping, Mapping):
         spec, mapping_name = _validate(mapping), "inline"
     else:
         spec, mapping_name = load_mapping(Path(mapping)), Path(mapping).name
 
-    if source.is_dir():
+    if _is_folder(source):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
             geo = Geometry.from_folder(comm, source)
@@ -238,17 +267,19 @@ def convert(
         )
 
     markers = {name: (int(tag), int(dim)) for name, (tag, dim) in geo.markers.items()}
+    tdim = geo.mesh.topology.dim
+    fdim = tdim - 1
     facets = spec.get("facets", {})
     for old in facets:
-        if old not in markers or markers[old][1] != 2:
-            known = sorted(n for n, (_, d) in markers.items() if d == 2)
+        if old not in markers or markers[old][1] != fdim:
+            known = sorted(n for n, (_, d) in markers.items() if d == fdim)
             raise ValueError(
                 f"[facets] renames {old!r}, which is not a facet marker of the source "
                 f"(its facet markers are {', '.join(known) or 'none'})"
             )
     renamed: dict[str, tuple[int, int]] = {}
     for name, (tag, dim) in markers.items():
-        new_name = facets.get(name, name) if dim == 2 else name
+        new_name = facets.get(name, name) if dim == fdim else name
         if new_name in renamed:
             raise ValueError(
                 f"[facets] makes two markers named {new_name!r} (one of them from {name!r})"
@@ -256,8 +287,8 @@ def convert(
         renamed[new_name] = (tag, dim)
     markers = renamed
     if "cells" in spec and spec["cells"]:
-        markers = {n: td for n, td in markers.items() if td[1] != 3}
-        markers.update({name: (tag, 3) for tag, name in spec["cells"].items()})
+        markers = {n: td for n, td in markers.items() if td[1] != tdim}
+        markers.update({name: (tag, tdim) for tag, name in spec["cells"].items()})
 
     additional_data: dict[str, Any] = dict(geo.additional_data)
     additional_data_info: dict[str, dict[str, Any]] = {

@@ -301,3 +301,74 @@ def test_convert_refuses_facet_renames_that_collide(rodero_like, tmp_path):
     with pytest.raises(ValueError, match="LV_ENDO"):
         convert(folder, tmp_path / "b.h5", onto_one)
     assert not (tmp_path / "a.h5").exists() and not (tmp_path / "b.h5").exists()
+
+
+def cube_source(tmp_path: Path, name: str, format: int) -> Path:
+    """The cube as a file of the given format, written as `name` (its suffix names the backend)."""
+    from conftest import make_cube_geometry, write_format0
+
+    geo = make_cube_geometry(comm, unit="mm" if format else None)
+    # io4dolfinx's adios2 backend cannot read a field whose name ends in "_time"
+    geo.additional_data.pop("activation_time")
+    geo.additional_data_info.pop("activation_time")
+    if format == 0:  # a format-0 file holds no scalar field
+        geo.additional_data, geo.additional_data_info = {}, {}
+    path = tmp_path / name
+    if format == 0:
+        write_format0(path, geo)
+    else:
+        geo.save(path)
+    return path
+
+
+@serial_only
+@pytest.mark.parametrize("format", [0, 1])
+def test_convert_reads_a_bp_file_given_directly(tmp_path, format):
+    source = cube_source(tmp_path, "geometry.bp", format)
+    assert source.is_dir()
+    out = tmp_path / "out" / "converted.h5"
+    out.parent.mkdir()
+    geo = convert(source, out, {"unit": "mm"})
+    assert geo.markers["EPI"] == (40, 2)
+    new = Geometry.from_file(comm, out)
+    assert new.file_format == 1 and new.markers["Wall"] == [1, 3] and new.unit == "mm"
+    assert new.info["source"] == "geometry.bp"
+    assert set(new.additional_data) == ({"celltype"} if format else set())
+
+
+@serial_only
+def test_convert_refuses_an_out_that_would_delete_the_source(rodero_like, tmp_path):
+    folder, mapping = rodero_like
+    case = tmp_path / "case"
+    shutil.copytree(folder, case)
+    before = sorted(p.name for p in case.iterdir())
+    # the folder's geometry.bp would be deleted by saving geometry.h5 beside it
+    with pytest.raises(ValueError, match="geometry.bp"):
+        convert(case, case / "geometry.h5", mapping)
+    with pytest.raises(ValueError, match="geometry.bp"):
+        convert(case / "geometry.bp", case / "geometry.h5", mapping)
+    assert sorted(p.name for p in case.iterdir()) == before
+
+    source = cube_source(tmp_path, "g.h5", 1)
+    with pytest.raises(ValueError, match="g.h5"):
+        convert(source, source, {"unit": "mm"})
+    with pytest.raises(ValueError, match="g.h5"):
+        convert(source, tmp_path / "g.bp", {"unit": "mm"})
+    assert source.exists()
+    # another stem in the same folder is fine
+    convert(source, tmp_path / "other.h5", {"unit": "mm"})
+    assert source.exists()
+
+
+@serial_only
+def test_convert_renames_the_facets_of_a_2d_mesh(tmp_path):
+    import cardiac_geometries as cg
+
+    geo = cg.mesh.lv_ellipsoid_2D(outdir=tmp_path / "ell", order=1, create_fibers=False)
+    source = tmp_path / "ell" / "geometry.h5"
+    assert source.exists()
+    out = tmp_path / "ell2.h5"
+    result = convert(source, out, {"unit": geo.unit or "mm", "facets": {"ENDO": "LV_ENDO"}})
+    assert result.markers["LV_ENDO"] == (geo.markers["ENDO"][0], 1)
+    assert "ENDO" not in result.markers
+    assert result.markers["APEX"][1] == 1
