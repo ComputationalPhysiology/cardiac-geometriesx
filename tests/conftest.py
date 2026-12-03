@@ -1,0 +1,144 @@
+"""Helpers shared by the tests: a small geometry holding every kind of data a geometry file
+holds, and a writer of the file layout that cardiac-geometriesx wrote before format 1."""
+
+import json
+from pathlib import Path
+
+from mpi4py import MPI
+
+import dolfinx
+import io4dolfinx
+import numpy as np
+
+from cardiac_geometries import utils
+from cardiac_geometries.geometry import Geometry, infer_io_backend
+
+CELLTYPE_VALUES = {"endo": 0, "epi": 1, "mid": 2}
+
+
+def celltype_value(x: np.ndarray) -> np.ndarray:
+    """``(i + 4j + 16k) % 3`` with ``(i, j, k) = round(3x)``: the lexicographic index of a
+    vertex of the 3 x 3 x 3 unit cube, taken from its coordinates, so that it is the same on any
+    number of ranks. Its 64 vertices are 22 endo (0), 21 epi (1) and 21 mid (2)."""
+    i, j, k = (np.rint(3 * x[d]) for d in range(3))
+    return (i + 4 * j + 16 * k) % 3
+
+
+def activation_time_value(x: np.ndarray) -> np.ndarray:
+    return 130.0 + 10.0 * x[0]
+
+
+def _constant_vector(mesh: dolfinx.mesh.Mesh, name: str, axis: int) -> dolfinx.fem.Function:
+    V = dolfinx.fem.functionspace(mesh, ("DG", 0, (3,)))
+    u = dolfinx.fem.Function(V, name=name)
+    u.x.array.reshape(-1, 3)[:, axis] = 1.0
+    return u
+
+
+def make_cube_geometry(
+    comm: MPI.Comm, unit: str | None = "mm", fibres: bool = True, fields: bool = True
+) -> Geometry:
+    """The unit cube cut into 3 x 3 x 3 x 6 = 162 tetrahedra with 64 vertices.
+
+    Every exterior facet is tagged 40 (``EPI``) and every cell 1 (``Wall``). With `fibres`, it
+    holds DG0 fibres ``f0 = e_x``, ``s0 = e_y`` and ``n0 = e_z``. With `fields`, it holds two P1
+    fields: the categorical ``celltype`` (:func:`celltype_value`), and ``activation_time`` in ms
+    (:func:`activation_time_value`).
+    """
+    mesh = dolfinx.mesh.create_unit_cube(comm, 3, 3, 3)
+    tdim = mesh.topology.dim
+    mesh.topology.create_connectivity(tdim - 1, tdim)
+
+    facets = dolfinx.mesh.exterior_facet_indices(mesh.topology)
+    ffun = dolfinx.mesh.meshtags(mesh, tdim - 1, facets, np.full(len(facets), 40, dtype=np.int32))
+    num_cells = mesh.topology.index_map(tdim).size_local + mesh.topology.index_map(tdim).num_ghosts
+    cells = np.arange(num_cells, dtype=np.int32)
+    cfun = dolfinx.mesh.meshtags(mesh, tdim, cells, np.ones(num_cells, dtype=np.int32))
+
+    geometry = Geometry(
+        mesh=mesh,
+        markers={"EPI": (40, 2), "Wall": (1, 3)},
+        cfun=cfun,
+        ffun=ffun,
+        unit=unit,
+    )
+    if fibres:
+        geometry.f0 = _constant_vector(mesh, "f0", 0)
+        geometry.s0 = _constant_vector(mesh, "s0", 1)
+        geometry.n0 = _constant_vector(mesh, "n0", 2)
+    if fields:
+        V = dolfinx.fem.functionspace(mesh, ("P", 1))
+        celltype = dolfinx.fem.Function(V, name="celltype")
+        celltype.interpolate(celltype_value)
+        activation_time = dolfinx.fem.Function(V, name="activation_time")
+        activation_time.interpolate(activation_time_value)
+        geometry.additional_data = {"celltype": celltype, "activation_time": activation_time}
+        geometry.additional_data_info = {
+            "celltype": {"values": dict(CELLTYPE_VALUES)},
+            "activation_time": {"unit": "ms"},
+        }
+    return geometry
+
+
+def write_format0(path: Path, geometry: Geometry) -> None:
+    """Write `geometry` to `path` as cardiac-geometriesx wrote it before format 1 (main at
+    0.23.2): the mesh, tags, fibres and functions through io4dolfinx, and beside the file
+    ``markers_<stem>.json``, ``microstructure_<stem>.json`` and ``additional_data_<stem>.json``.
+    It writes no ``info_<stem>.json`` (the old ``Geometry.save`` dropped ``info``) and no
+    attribute.
+
+    Each element is main's array of four entries, which records no value shape and is read as a
+    3-vector. Main could not read back any other function, so one that is not a 3-vector is
+    refused with ``ValueError``, before anything is written. Only functions are supported in
+    ``additional_data``.
+    """
+    path = Path(path)
+    functions = {name: getattr(geometry, name) for name in ("f0", "s0", "n0")}
+    fibres = {name: u for name, u in functions.items() if u is not None}
+    for name, u in {**fibres, **geometry.additional_data}.items():
+        if not isinstance(u, dolfinx.fem.Function):
+            raise ValueError(f"write_format0 writes functions only, and {name!r} is not one")
+        if tuple(u.ufl_element().reference_value_shape) != (3,):
+            raise ValueError(
+                f"{name!r} is not a 3-vector, and a format-0 file cannot describe it: "
+                "main's element array has no value shape, and is read as a 3-vector"
+            )
+
+    backend = infer_io_backend(path)
+    mesh = geometry.mesh
+    io4dolfinx.write_mesh(mesh=mesh, filename=path, backend=backend)
+    for tags, name in (
+        (geometry.cfun, "Cell tags"),
+        (geometry.ffun, "Facet tags"),
+        (geometry.efun, "Edge tags"),
+        (geometry.vfun, "Vertex tags"),
+    ):
+        if tags is not None:
+            io4dolfinx.write_meshtags(
+                meshtags=tags, mesh=mesh, filename=path, meshtag_name=name, backend=backend
+            )
+
+    microstructure = {}
+    for name, u in fibres.items():
+        io4dolfinx.write_function(u=u, filename=path, name=name, backend=backend)
+        microstructure[name] = utils.element2array(u.ufl_element())[:4]
+
+    additional_data = {}
+    for name, u in geometry.additional_data.items():
+        assert isinstance(u, dolfinx.fem.Function)
+        io4dolfinx.write_function(u=u, filename=path, name=name, backend=backend)
+        additional_data[name] = {
+            "type": "Function",
+            "element": utils.element2array(u.ufl_element())[:4],
+        }
+
+    if mesh.comm.rank == 0:
+        for prefix, content in (
+            ("markers", geometry.markers),
+            ("microstructure", microstructure),
+            ("additional_data", additional_data),
+        ):
+            (path.parent / f"{prefix}_{path.stem}.json").write_text(
+                json.dumps(content, indent=4, default=utils.json_serial)
+            )
+    mesh.comm.barrier()

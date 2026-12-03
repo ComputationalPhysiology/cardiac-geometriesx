@@ -33,7 +33,7 @@ io_backend_option = click.option(
     default=DEFAULT_IO_BACKEND,
     type=click.Choice(IO_BACKENDS),
     help=(
-        "io4dolfinx backend used to write the geometry, adios2 (geometry.bp) or h5py (geometry.h5)"
+        "io4dolfinx backend used to write the geometry, h5py (geometry.h5) or adios2 (geometry.bp)"
     ),
     show_default=True,
 )

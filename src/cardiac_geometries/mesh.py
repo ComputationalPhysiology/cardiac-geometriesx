@@ -313,8 +313,8 @@ def ukb(
         tracts get the angles from the paper. By default "doste", or "ldrb" for
         clipped meshes, which have no outflow tracts.
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
     aha : bool, optional
         If True, the cell tags are the 17 AHA segments of the LV, the RV free wall
         ("RV") and the LV above the mitral plane ("LVOT"), see
@@ -616,8 +616,8 @@ def biv_ellipsoid(
     ghost_mode : dolfinx.mesh.GhostMode, optional
         Ghost mode for the dolfinx mesh, by default dolfinx.mesh.GhostMode.none
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
 
     Returns
     -------
@@ -808,8 +808,8 @@ def lv_ellipsoid(
     ghost_mode : dolfinx.mesh.GhostMode, optional
         Ghost mode for the dolfinx mesh, by default dolfinx.mesh.GhostMode.none
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
 
     Returns
     -------
@@ -1047,8 +1047,8 @@ def lv_ellipsoid_2D(
     ghost_mode : dolfinx.mesh.GhostMode, optional
         Ghost mode for the dolfinx mesh, by default dolfinx.mesh.GhostMode.none
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
 
     Returns
     -------
@@ -1300,8 +1300,8 @@ def slab(
     ghost_mode : dolfinx.mesh.GhostMode, optional
         Ghost mode for the dolfinx mesh, by default dolfinx.mesh.GhostMode.none
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
 
     Returns
     -------
@@ -1458,8 +1458,8 @@ def slab_in_bath(
     ghost_mode : dolfinx.mesh.GhostMode, optional
         Ghost mode for the dolfinx mesh, by default dolfinx.mesh.GhostMode.none
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
 
     Returns
     -------
@@ -1593,8 +1593,8 @@ def cylinder(
     ghost_mode : dolfinx.mesh.GhostMode, optional
         Ghost mode for the dolfinx mesh, by default dolfinx.mesh.GhostMode.none
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
 
     Returns
     -------
@@ -1749,8 +1749,8 @@ def cylinder_elliptical(
     comm : MPI.Comm, optional
         MPI communicator, by default MPI.COMM_WORLD
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
 
     Returns
     -------
@@ -1909,8 +1909,8 @@ def cylinder_racetrack(
     ghost_mode : dolfinx.mesh.GhostMode, optional
         Ghost mode for the dolfinx mesh, by default dolfinx.mesh.GhostMode.none
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
 
     Returns
     -------
@@ -2087,8 +2087,8 @@ def cylinder_D_shaped(
     ghost_mode : dolfinx.mesh.GhostMode, optional
         Ghost mode for the dolfinx mesh, by default dolfinx.mesh.GhostMode.none
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
 
     Returns
     -------
