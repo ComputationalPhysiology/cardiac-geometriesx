@@ -49,14 +49,49 @@ def _validate(mapping: Mapping[str, Any]) -> dict[str, Any]:
     return result
 
 
-def recorded_sizes(path: Path, name: str, backend: str) -> tuple[int, int] | None:
+def function_names(path: Path, backend: str) -> list[str]:
+    """The names of the functions the io4dolfinx file `path` holds. io4dolfinx's adios2 backend
+    cannot list them, so there they are the names that have both ``<name>_values`` and
+    ``<name>_XDofmap`` variables."""
+    if backend == "adios2":
+        import adios2
+
+        with adios2.FileReader(str(path)) as reader:
+            variables = set(reader.available_variables())
+        return sorted(
+            v[: -len("_values")]
+            for v in variables
+            if v.endswith("_values") and f"{v[: -len('_values')]}_XDofmap" in variables
+        )
+    return list(io4dolfinx.read_function_names(path, MPI.COMM_SELF, backend=backend))
+
+
+def recorded_sizes(path: Path, name: str, backend: str, field: str = "") -> tuple[int, int]:
     """The number of values and of cells that the io4dolfinx file `path` records for the
-    function `name`, or None if the layout of this backend is not known.
+    function `name`.
 
     adios2 records the global shapes of the variables ``<name>_values`` and ``<name>_XDofmap``
     (the cells plus one), h5py the datasets ``mesh/functions/<name>/<time>/array`` and
-    ``dofmap_offsets`` (again the cells plus one).
+    ``dofmap_offsets`` (again the cells plus one). `field` is the name in the mapping, for
+    messages.
+
+    Raises ValueError if the function is not in the file, or if the file's layout is not the one
+    this version reads, so the size cannot be verified.
     """
+    field = field or name
+    held = function_names(path, backend)
+    if name not in held:
+        raise ValueError(
+            f"The field {field!r} asks for {name!r} in {path}, which holds "
+            f"{', '.join(map(repr, held)) or 'no functions'}"
+        )
+
+    def unreadable(what: str) -> ValueError:
+        return ValueError(
+            f"cannot verify the size of field {field!r} in {path}: {what}. io4dolfinx's file "
+            "layout is not the one this version of cardiac-geometriesx reads"
+        )
+
     if backend == "adios2":
         import adios2
 
@@ -65,21 +100,29 @@ def recorded_sizes(path: Path, name: str, backend: str) -> tuple[int, int] | Non
             try:
                 values = int(variables[f"{name}_values"]["Shape"])
                 cells = int(variables[f"{name}_XDofmap"]["Shape"]) - 1
-            except KeyError:
-                raise KeyError(name) from None
+            except (KeyError, ValueError) as e:
+                raise unreadable(f"no usable {name}_values or {name}_XDofmap ({e!r})") from e
         return values, cells
-    if backend == "h5py":
-        import h5py
+    import h5py
 
-        with h5py.File(path, "r") as f:
-            group = f.get(f"mesh/functions/{name}")
-            if group is None:
-                raise KeyError(name)
-            times = [k for k in group if k != "dofmap" and k != "dofmap_offsets"]
-            if not times:
-                return None
-            return int(group[times[0]]["array"].shape[0]), int(group["dofmap_offsets"].shape[0]) - 1
-    return None
+    times = io4dolfinx.read_timestamps(path, MPI.COMM_SELF, name, backend=backend)
+    with h5py.File(path, "r") as f:
+        group = f[f"mesh/functions/{name}"]
+        keys = [k for k in group if k not in ("dofmap", "dofmap_offsets")]
+        match = [k for k in keys if len(times) and _same_time(k, times[0])]
+        try:
+            values = int(group[match[0]]["array"].shape[0])
+            cells = int(group["dofmap_offsets"].shape[0]) - 1
+        except (IndexError, KeyError, ValueError) as e:
+            raise unreadable(f"no time group, array or dofmap_offsets ({e!r})") from e
+    return values, cells
+
+
+def _same_time(key: str, stamp: Any) -> bool:
+    try:
+        return float(key) == float(stamp)
+    except ValueError:
+        return False
 
 
 def read_field(
@@ -87,26 +130,23 @@ def read_field(
 ) -> dolfinx.fem.Function:
     """Read the field `source_name` of the io4dolfinx file `path` as `name` on `element`.
 
-    Raises ValueError, naming `name`, if the file does not hold the field, or holds one of
+    Raises ValueError, naming `name`, if the file or the field is missing, or the field is of
     another size than the mesh and the element: the number of values and of cells are compared
     before anything is read."""
     where = f"field {name!r} ({source_name!r} in {path})"
+    if not path.exists():
+        raise ValueError(f"The file of the {where} does not exist")
     V = utils.space_from_string(element, mesh, dim=1)
     backend = infer_io_backend(path)
-    try:
-        sizes = recorded_sizes(path, source_name, backend)
-    except KeyError:
-        raise ValueError(f"The {where} is not in the file") from None
-    if sizes is not None:
-        values, cells = sizes
-        expected_values = V.dofmap.index_map.size_global * V.dofmap.index_map_bs
-        expected_cells = mesh.topology.index_map(mesh.topology.dim).size_global
-        if (values, cells) != (expected_values, expected_cells):
-            raise ValueError(
-                f"The {where} does not belong to this mesh: the file holds {values} values on "
-                f"{cells} cells, and {element} on the mesh needs {expected_values} values on "
-                f"{expected_cells} cells"
-            )
+    values, cells = recorded_sizes(path, source_name, backend, field=name)
+    expected_values = V.dofmap.index_map.size_global * V.dofmap.index_map_bs
+    expected_cells = mesh.topology.index_map(mesh.topology.dim).size_global
+    if (values, cells) != (expected_values, expected_cells):
+        raise ValueError(
+            f"The {where} does not belong to this mesh: the file holds {values} values on "
+            f"{cells} cells, and {element} on the mesh needs {expected_values} values on "
+            f"{expected_cells} cells"
+        )
     u = dolfinx.fem.Function(V, name=name)
     try:
         io4dolfinx.read_function(u=u, filename=path, name=source_name, backend=backend)
@@ -170,7 +210,15 @@ def convert(
                 f"[facets] renames {old!r}, which is not a facet marker of the source "
                 f"(its facet markers are {', '.join(known) or 'none'})"
             )
-    markers = {facets.get(name, name): (tag, dim) for name, (tag, dim) in markers.items()}
+    renamed: dict[str, tuple[int, int]] = {}
+    for name, (tag, dim) in markers.items():
+        new_name = facets.get(name, name) if dim == 2 else name
+        if new_name in renamed:
+            raise ValueError(
+                f"[facets] makes two markers named {new_name!r} (one of them from {name!r})"
+            )
+        renamed[new_name] = (tag, dim)
+    markers = renamed
     if "cells" in spec and spec["cells"]:
         markers = {n: td for n, td in markers.items() if td[1] != 3}
         markers.update({name: (tag, 3) for tag, name in spec["cells"].items()})
@@ -189,7 +237,7 @@ def convert(
 
     info = {
         "mesh_type": "converted",
-        "source": str(source),
+        "source": source.name,
         "mapping": mapping_name,
         "source_info": source_info,
         "cardiac_geometry_version": __version__,

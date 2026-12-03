@@ -44,11 +44,13 @@ def by_coordinates(u: dolfinx.fem.Function) -> dict[tuple, float]:
 def cell_tags_by_midpoint(geo: Geometry) -> dict[int, np.ndarray]:
     assert geo.cfun is not None
     tdim = geo.mesh.topology.dim
-    mid = dolfinx.mesh.compute_midpoints(geo.mesh, tdim, geo.cfun.indices)
-    return {
-        int(t): np.sort(np.round(mid[geo.cfun.values == t], 9), axis=0)
-        for t in np.unique(geo.cfun.values)
-    }
+    mid = np.round(dolfinx.mesh.compute_midpoints(geo.mesh, tdim, geo.cfun.indices), 9)
+    result = {}
+    for t in np.unique(geo.cfun.values):
+        rows = mid[geo.cfun.values == t]
+        # rows stay whole: sort by x, then y, then z
+        result[int(t)] = rows[np.lexsort(rows.T[::-1])]
+    return result
 
 
 @serial_only
@@ -67,6 +69,7 @@ def test_convert_rodero_like(rodero_like, tmp_path):
     assert new.additional_data_info["activation_time"]["unit"] == "ms"
     assert new.info["mesh_type"] == "converted"
     assert new.info["mapping"] == "inline"
+    assert new.info["source"] == folder.name
     # the folder's own info.json is kept, since from_folder does not read it
     assert new.info["source_info"]["char_length"] == 1.0
     assert new.info["source_info"]["mesh_type"] == "rodero_like"
@@ -196,6 +199,7 @@ def test_cli_convert(rodero_like, tmp_path):
     assert result.exit_code == 0, result.output
     new = Geometry.from_file(MPI.COMM_WORLD, out)
     assert new.markers["LV_ENDO"] == [30, 2] and new.info["mapping"] == "rodero.toml"
+    assert new.info["source"] == folder.name
     assert set(new.additional_data) == {"celltype", "activation_time"}
     assert load_mapping(toml)["cells"] == {
         1: "LV_WALL",
@@ -213,3 +217,87 @@ def test_cli_convert(rodero_like, tmp_path):
 def test_convert_refuses_more_than_one_rank(tmp_path):
     with pytest.raises(RuntimeError):
         convert(tmp_path / "x", tmp_path / "y.h5", {"unit": "m"})
+
+
+@serial_only
+def test_convert_refuses_a_missing_field_file(rodero_like, tmp_path):
+    folder, mapping = rodero_like
+    bad = {
+        **mapping,
+        "fields": {"activation_time": {**mapping["fields"]["activation_time"], "file": "nope.bp"}},
+    }
+    out = tmp_path / "out.h5"
+    with pytest.raises(ValueError, match="activation_time") as e:
+        convert(folder, out, bad)
+    assert "nope.bp" in str(e.value)
+    assert not out.exists()
+
+
+@serial_only
+def test_convert_refuses_a_field_the_file_does_not_hold(rodero_like, tmp_path):
+    folder, mapping = rodero_like
+    f = {**mapping["fields"]["activation_time"], "name": "absent"}
+    out = tmp_path / "out.h5"
+    with pytest.raises(ValueError, match="activation_time") as e:
+        convert(folder, out, {**mapping, "fields": {"activation_time": f}})
+    assert "absent" in str(e.value) and "lat_ms" in str(e.value)
+    assert not out.exists()
+
+
+@serial_only
+@pytest.mark.parametrize("backend, suffix", [("adios2", ".bp"), ("h5py", ".h5")])
+def test_recorded_sizes_reads_the_layout_of_io4dolfinx(tmp_path, backend, suffix):
+    """Pins the layout `recorded_sizes` reads, so that a change in io4dolfinx fails here."""
+    from cardiac_geometries.convert import function_names, recorded_sizes
+
+    mesh = dolfinx.mesh.create_unit_cube(comm, 3, 3, 3)
+    path = tmp_path / f"f{suffix}"
+    for name, element in (("lat_ms", ("P", 1)), ("cells", ("DG", 0))):
+        u = dolfinx.fem.Function(dolfinx.fem.functionspace(mesh, element), name=name)
+        io4dolfinx.write_function(u=u, filename=path, name=name, backend=backend)
+    assert function_names(path, backend) == ["cells", "lat_ms"]
+    assert recorded_sizes(path, "lat_ms", backend) == (64, 162)
+    assert recorded_sizes(path, "cells", backend) == (162, 162)
+    with pytest.raises(ValueError, match="nope"):
+        recorded_sizes(path, "nope", backend, field="nope")
+
+
+@serial_only
+def test_convert_refuses_an_unreadable_layout(rodero_like, tmp_path, monkeypatch):
+    """When the layout is not the one read, the size check refuses; it never skips."""
+    import adios2
+
+    folder, mapping = rodero_like
+
+    class Reader:
+        def __init__(self, path):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def available_variables(self):
+            return {"lat_ms_values": {"Shape": "315"}, "lat_ms_XDofmap": {"Shape": "x"}}
+
+    monkeypatch.setattr(adios2, "FileReader", Reader)
+    with pytest.raises(ValueError, match="cannot verify the size of field 'activation_time'"):
+        convert(
+            folder,
+            tmp_path / "out.h5",
+            {**mapping, "fields": {"activation_time": mapping["fields"]["activation_time"]}},
+        )
+
+
+@serial_only
+def test_convert_refuses_facet_renames_that_collide(rodero_like, tmp_path):
+    folder, mapping = rodero_like
+    onto_existing = {**mapping, "facets": {"LV": "EPI"}}
+    with pytest.raises(ValueError, match="EPI"):
+        convert(folder, tmp_path / "a.h5", onto_existing)
+    onto_one = {**mapping, "facets": {"LV": "LV_ENDO", "RV": "LV_ENDO"}}
+    with pytest.raises(ValueError, match="LV_ENDO"):
+        convert(folder, tmp_path / "b.h5", onto_one)
+    assert not (tmp_path / "a.h5").exists() and not (tmp_path / "b.h5").exists()
