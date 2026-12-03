@@ -329,7 +329,7 @@ def test_from_volume_roundtrip(shell, tmp_path):
     volume, surfaces, expected = shell
     path = MPI.COMM_WORLD.bcast(tmp_path, root=0)
     geo = cgmesh.from_volume(path, volume, surfaces=surfaces, create_fibers=True)
-    loaded = Geometry.from_folder(comm=MPI.COMM_WORLD, folder=path)
+    loaded = Geometry.from_file(MPI.COMM_WORLD, path / "geometry.h5")
     assert {k: tuple(v) for k, v in loaded.markers.items()} == {
         k: tuple(v) for k, v in geo.markers.items()
     }
@@ -379,7 +379,7 @@ def test_cli_from_volume(shell, tmp_path):
         args += ["--surface", f"{name}={file}"]
     res = CliRunner().invoke(cli.app, ["from-volume", *args])
     assert res.exit_code == 0, res.output
-    geo = Geometry.from_folder(comm=MPI.COMM_WORLD, folder=path / "out")
+    geo = Geometry.from_file(MPI.COMM_WORLD, path / "out" / "geometry.h5")
     assert facet_counts(geo) == expected
 
 

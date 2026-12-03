@@ -1,3 +1,4 @@
+import json
 import logging
 import math
 from importlib.metadata import metadata
@@ -9,7 +10,7 @@ import dolfinx
 import rich_click as click
 
 from . import mesh
-from .geometry import DEFAULT_IO_BACKEND, IO_BACKEND_SUFFIXES, IO_BACKENDS
+from .geometry import DEFAULT_IO_BACKEND, IO_BACKENDS, geometry_path
 
 logger = logging.getLogger(__name__)
 
@@ -1360,7 +1361,7 @@ def cylinder_elliptical(
     outdir = Path(outdir)
     outdir.mkdir(exist_ok=True)
 
-    geo = mesh.cylinder_elliptical(
+    mesh.cylinder_elliptical(
         outdir=outdir,
         r_inner_x=r_inner_x,
         r_inner_y=r_inner_y,
@@ -1375,7 +1376,6 @@ def cylinder_elliptical(
         order=order,
         io_backend=io_backend,
     )
-    geo.save(outdir / f"cylinder{IO_BACKEND_SUFFIXES[io_backend]}")
 
 
 @click.command(help="Create racetrack cylinder geometry")
@@ -1769,9 +1769,22 @@ def rotate(
     init_logging(verbose=verbose)
     comm = MPI.COMM_WORLD
 
-    geo = Geometry.from_folder(comm=comm, folder=folder, ghost_mode=ghost_mode)
-    geo.rotate(target_normal=target_normal, base_marker=base_marker)
-    geo.save_folder(Path(outdir), backend=io_backend)
+    folder = Path(folder)
+    for backend in IO_BACKENDS:
+        path = geometry_path(folder, backend)
+        if path.exists():
+            break
+    else:
+        raise click.ClickException(f"No geometry.h5 or geometry.bp in {folder}")
+
+    geo = Geometry.from_file(comm=comm, path=path, ghost_mode=ghost_mode)
+    rotated = geo.rotate(target_normal=target_normal, base_marker=base_marker)
+    outdir = Path(outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+    rotated.save(geometry_path(outdir, io_backend), backend=io_backend)
+    if comm.rank == 0:
+        (outdir / "markers.json").write_text(json.dumps(rotated.markers, indent=4))
+        (outdir / "info.json").write_text(json.dumps(rotated.info, indent=4))
 
 
 app.add_command(lv_ellipsoid)

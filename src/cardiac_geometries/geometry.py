@@ -1,6 +1,7 @@
 import json
 import logging
 import shutil
+import warnings
 from dataclasses import dataclass, field
 from importlib.metadata import version
 from pathlib import Path
@@ -298,6 +299,9 @@ class Geometry:
     def save_folder(self, folder: str | Path, backend: str = DEFAULT_IO_BACKEND) -> None:
         """Save the geometry to a folder containing mesh and markers files.
 
+        .. deprecated::
+            Use :meth:`Geometry.save`, which writes one self-describing file.
+
         Parameters
         ----------
         folder : str | Path
@@ -307,6 +311,12 @@ class Geometry:
             The io4dolfinx backend used for the geometry file, "adios2" (written to
             ``geometry.bp``) or "h5py" (written to ``geometry.h5``), by default "h5py".
         """
+        warnings.warn(
+            "Geometry.save_folder is deprecated; use Geometry.save, which writes one file "
+            "that holds the metadata too.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         comm = self.mesh.comm
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
@@ -325,20 +335,7 @@ class Geometry:
             (folder / "markers.json").write_text(json.dumps(self.markers, indent=4))
             (folder / "info.json").write_text(json.dumps(self.info, indent=4))
 
-        save_geometry(
-            path=geometry_path(folder, backend),
-            mesh=self.mesh,
-            markers=self.markers,
-            cfun=self.cfun,
-            ffun=self.ffun,
-            efun=self.efun,
-            vfun=self.vfun,
-            f0=self.f0,
-            s0=self.s0,
-            n0=self.n0,
-            additional_data=self.additional_data,
-            backend=backend,
-        )
+        self.save(geometry_path(folder, backend), backend=backend)
         logger.info(f"Geometry saved to {folder}")
 
     @property
@@ -620,6 +617,9 @@ class Geometry:
     ) -> "Geometry":
         """Read geometry from a folder containing mesh and markers files.
 
+        .. deprecated::
+            Use :meth:`Geometry.from_file`, which reads one self-describing file.
+
         Parameters
         ----------
         comm : MPI.Comm
@@ -642,6 +642,12 @@ class Geometry:
         ValueError
             If the required mesh file is not found in the specified folder.
         """
+        warnings.warn(
+            "Geometry.from_folder is deprecated; use Geometry.from_file on the geometry "
+            "file, geometry.h5 or geometry.bp.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         folder = Path(folder)
         logger.info(f"Reading geometry from {folder}")
         if not folder.exists():
@@ -782,4 +788,6 @@ class Geometry:
             s0=s0,
             n0=n0,
             info=self.info,
+            unit=self.unit,
+            additional_data_info=self.additional_data_info,
         )

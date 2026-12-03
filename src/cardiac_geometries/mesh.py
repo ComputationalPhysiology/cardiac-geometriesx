@@ -1839,7 +1839,7 @@ def cylinder_elliptical(
         n0=fibers.get("n0", None),
     )
 
-    geo = Geometry.from_folder(comm=comm, folder=outdir)
+    geo = Geometry.from_file(comm=comm, path=geometry_path(outdir, io_backend))
 
     return geo
 

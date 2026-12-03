@@ -401,3 +401,83 @@ def test_an_element_array_of_four_entries_is_a_3_vector():
         scheme="default", degree=2, value_shape=(3,), cell=mesh.basix_cell()
     )
     assert utils.array2element((utils.QUADNR, TET, 2, 0)) == quadrature
+
+
+def test_from_folder_is_deprecated_and_reads_format1(tmp_path):
+    folder = MPI.COMM_WORLD.bcast(tmp_path, root=0)
+    geo = make_cube_geometry(MPI.COMM_WORLD)
+    geo.save(folder / "geometry.h5")
+    with pytest.warns(DeprecationWarning, match="from_file"):
+        new = Geometry.from_folder(MPI.COMM_WORLD, folder)
+    assert new.file_format == 1
+    assert new.unit == "mm"
+    assert new.markers == {"EPI": [40, 2], "Wall": [1, 3]}
+
+
+def test_save_folder_is_deprecated(tmp_path):
+    folder = MPI.COMM_WORLD.bcast(tmp_path, root=0) / "out"
+    geo = make_cube_geometry(MPI.COMM_WORLD)
+    geo.info = {"mesh_type": "cube"}
+    with pytest.warns(DeprecationWarning, match="Geometry.save"):
+        geo.save_folder(folder)
+    assert (folder / "markers.json").exists()
+    assert (folder / "info.json").exists()
+    new = Geometry.from_file(MPI.COMM_WORLD, folder / "geometry.h5")
+    assert new.file_format == 1
+    assert new.unit == "mm"
+    assert new.info["mesh_type"] == "cube"
+    assert new.additional_data_info["activation_time"] == {"unit": "ms"}
+
+
+def test_rotate_keeps_unit_and_info_through_the_cli(tmp_path):
+    from click.testing import CliRunner
+
+    comm = MPI.COMM_WORLD
+    if comm.size > 1:
+        pytest.skip("rotate works in serial.")
+    geo = make_cube_geometry(comm, fibres=False, fields=False)
+    # the base is the face z = 0
+    mesh = geo.mesh
+    facets = dolfinx.mesh.locate_entities_boundary(
+        mesh, mesh.topology.dim - 1, lambda x: np.isclose(x[2], 0.0)
+    )
+    geo.ffun = dolfinx.mesh.meshtags(
+        mesh, mesh.topology.dim - 1, np.sort(facets), np.full(len(facets), 7, dtype=np.int32)
+    )
+    geo.markers = {"BASE": (7, 2), "Wall": (1, 3)}
+    geo.info = {"mesh_type": "cube"}
+    geo.additional_data_info = {}
+    src = tmp_path / "src"
+    src.mkdir()
+    geo.save(src / "geometry.h5")
+
+    out = tmp_path / "rotated"
+    res = CliRunner().invoke(
+        cg.cli.rotate,
+        [str(src), "-o", str(out), "--target-normal", "0.0", "1.0", "0.0"],
+    )
+    assert res.exit_code == 0, res.output
+    assert (out / "markers.json").exists() and (out / "info.json").exists()
+    new = Geometry.from_file(comm, out / "geometry.h5")
+    assert new.unit == "mm"
+    assert new.info["mesh_type"] == "cube"
+    assert "rotation_matrix" in new.info
+    assert new.markers["BASE"] == [7, 2]
+
+
+@pytest.mark.parametrize("name", ["lv_ellipsoid", "slab", "biv_ellipsoid"])
+def test_generators_call_nothing_deprecated(name, tmp_path):
+    import warnings
+
+    from click.testing import CliRunner
+
+    from cardiac_geometries import cli
+
+    if name == "biv_ellipsoid":
+        pytest.importorskip("ldrb")
+    out = MPI.COMM_WORLD.bcast(tmp_path, root=0) / "out"
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*(from_folder|save_folder).*")
+        res = CliRunner().invoke(getattr(cli, name), [str(out)])
+    assert res.exit_code == 0, res.output
+    assert (out / "geometry.h5").exists()

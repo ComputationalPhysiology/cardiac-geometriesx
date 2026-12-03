@@ -312,7 +312,7 @@ if MPI.COMM_WORLD.rank == 0:
 
 def test_ukb_rv_regions_roundtrip(ukb_regions):
     path, geo, _ = ukb_regions
-    loaded = Geometry.from_folder(comm=MPI.COMM_WORLD, folder=path)
+    loaded = Geometry.from_file(MPI.COMM_WORLD, path / "geometry.h5")
     assert all_values(loaded.cfun).tolist() == list(range(1, 34))
     vol = volumes(geo.mesh, geo.cfun, range(1, 34))
     vol_loaded = volumes(loaded.mesh, loaded.cfun, range(1, 34))
