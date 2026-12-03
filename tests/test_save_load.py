@@ -191,17 +191,22 @@ def test_save_load_backend(tmp_path, backend, suffix):
         assert np.isclose(comm.allreduce(integral, op=MPI.SUM), 0.5)
 
 
-def test_save_removes_checkpoint_of_other_backend(tmp_path):
+def test_save_folder_keeps_checkpoint_of_other_backend(tmp_path):
+    """A format-1 file needs no JSON files beside it, so the file of the other backend no longer
+    has to go; a folder that holds both is read from geometry.h5."""
     comm = MPI.COMM_WORLD
     mesh = dolfinx.mesh.create_unit_cube(comm, 2, 2, 2)
     geo = cardiac_geometries.geometry.Geometry(mesh=mesh)
     folder = comm.bcast(tmp_path, root=0)
 
-    geo.save_folder(folder, backend="adios2")
+    with pytest.warns(DeprecationWarning):
+        geo.save_folder(folder, backend="adios2")
     assert (folder / "geometry.bp").exists()
-    geo.save_folder(folder, backend="h5py")
+    with pytest.warns(DeprecationWarning):
+        geo.save_folder(folder, backend="h5py")
     assert (folder / "geometry.h5").exists()
-    assert not (folder / "geometry.bp").exists()
+    assert (folder / "geometry.bp").exists()
+    assert cardiac_geometries.geometry.find_geometry_file(folder) == folder / "geometry.h5"
 
 
 def test_invalid_backend(tmp_path):

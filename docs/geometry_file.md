@@ -75,7 +75,8 @@ holds an `info.json`.
   (`markers_<stem>.json`, `info_<stem>.json`, `microstructure_<stem>.json` and
   `additional_data_<stem>.json`), which would describe another file. It keeps a file of the
   same stem written with the other backend (`geometry.bp` beside `geometry.h5`) and warns
-  about it: a command given a folder that holds both reads `geometry.h5`.
+  about it: a command given a folder that holds both reads `geometry.h5`. The JSON files then
+  stay too, since they may belong to that file, and the format-1 file ignores them.
 - `Geometry.save_folder` and `Geometry.from_folder` are deprecated. Use `save` and `from_file`.
 - `geox convert` turns a format-0 geometry into format 1 ([below](geometry-file-convert)).
 

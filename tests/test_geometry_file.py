@@ -546,6 +546,27 @@ def test_save_keeps_the_file_of_the_other_backend_and_warns(tmp_path, backend, s
         assert "geometry.h5" in caplog.text and "reads" in caplog.text
 
 
+@BACKENDS
+def test_save_beside_a_format0_file_of_the_other_backend_keeps_its_json_files(
+    tmp_path, backend, suffix
+):
+    """The JSON files of a stem belong to the format-0 file of the other backend, which needs
+    them: saving keeps them, and that file still reads with its markers and fibres."""
+    comm = MPI.COMM_WORLD
+    folder = comm.bcast(tmp_path, root=0)
+    other = folder / f"geometry{'.bp' if suffix == '.h5' else '.h5'}"
+    geo = make_cube_geometry(comm, fields=False)
+    write_format0(other, geo)
+    before = sorted(p.name for p in folder.iterdir())
+    geo.save(folder / f"geometry{suffix}")
+    assert sorted(p.name for p in folder.iterdir()) == sorted(before + [f"geometry{suffix}"])
+    old = Geometry.from_file(comm, other)
+    assert old.file_format == 0
+    assert old.markers == {"EPI": [40, 2], "Wall": [1, 3]}
+    assert old.f0 is not None
+    assert Geometry.from_file(comm, folder / f"geometry{suffix}").file_format == 1
+
+
 def test_save_without_a_file_of_the_other_backend_does_not_warn(tmp_path, caplog):
     comm = MPI.COMM_WORLD
     folder = comm.bcast(tmp_path, root=0)

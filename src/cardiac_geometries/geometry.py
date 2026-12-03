@@ -16,6 +16,7 @@ import ufl
 
 from . import utils
 from .metadata import FORMAT, FormatError, read_metadata, write_metadata
+from .standard import FIBER_NAMES
 
 logger = logging.getLogger(__name__)
 
@@ -147,22 +148,23 @@ def load_additional_data(
     return _read_additional_data(attributes, path, mesh, backend)[0]
 
 
-def _warn_about_other_backend_files(path: Path) -> None:
-    """Warn if a geometry file of the same stem as `path`, written with another backend, is
-    beside it: a folder that holds both is read through :func:`find_geometry_file`."""
+def _other_backend_files(path: Path) -> list[Path]:
+    """The geometry files of the same stem as `path` beside it, written with another backend.
+    A warning names them: a folder that holds both is read through :func:`find_geometry_file`."""
     others = [
         path.with_suffix(suffix)
         for suffix in IO_BACKEND_SUFFIXES.values()
         if suffix != path.suffix and path.with_suffix(suffix).exists()
     ]
-    if not others:
-        return
-    preferred = path.with_suffix(IO_BACKEND_SUFFIXES[FIND_ORDER[0]])
-    names = ", ".join(other.name for other in others)
-    logger.warning(
-        f"{path.parent} holds {names} beside {path.name}, and saving keeps it. Where a folder "
-        f"holds both, find_geometry_file reads {preferred.name}; remove the one you do not want."
-    )
+    if others:
+        preferred = path.with_suffix(IO_BACKEND_SUFFIXES[FIND_ORDER[0]])
+        names = ", ".join(other.name for other in others)
+        logger.warning(
+            f"{path.parent} holds {names} beside {path.name}, and saving keeps it. Where a "
+            f"folder holds both, find_geometry_file reads {preferred.name}; remove the one you "
+            "do not want."
+        )
+    return others
 
 
 def save_geometry(
@@ -195,8 +197,9 @@ def save_geometry(
     the same stem kept beside it (``markers_<stem>.json``, ``info_<stem>.json``,
     ``microstructure_<stem>.json`` and ``additional_data_<stem>.json``), which would describe
     another file. A file of the same stem written with the other backend is kept, with a
-    warning: a folder that holds both is read through :func:`find_geometry_file`, which picks
-    ``geometry.h5``.
+    warning, and so are the JSON files, which may be that file's: a folder that holds both is
+    read through :func:`find_geometry_file`, which picks ``geometry.h5``, and the format-1 file
+    ignores them.
 
     `backend` is the io4dolfinx backend ("adios2" or "h5py"). If None it is
     inferred from the suffix of `path` (:func:`infer_io_backend`).
@@ -207,9 +210,10 @@ def save_geometry(
 
     if comm.rank == 0:
         _remove_path(path)
-        _warn_about_other_backend_files(path)
-        for sidecar in (markers_path, info_path, microstructure_path, additional_data_path):
-            _remove_path(sidecar(path))
+        # The JSON files of the stem belong to a format-0 file of the other backend, if any
+        if not _other_backend_files(path):
+            for sidecar in (markers_path, info_path, microstructure_path, additional_data_path):
+                _remove_path(sidecar(path))
     comm.barrier()
 
     io4dolfinx.write_mesh(mesh=mesh, filename=path, backend=backend)
@@ -231,7 +235,7 @@ def save_geometry(
             )
 
     microstructure: dict[str, Any] = {}
-    for name, u in (("f0", f0), ("s0", s0), ("n0", n0)):
+    for name, u in zip(FIBER_NAMES, (f0, s0, n0)):
         if u is not None:
             io4dolfinx.write_function(u=u, filename=path, name=name, backend=backend)
             microstructure[name] = utils.element2array(u.ufl_element())
