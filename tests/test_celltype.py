@@ -1,5 +1,6 @@
 """``compute_celltype``, ``add_celltype`` and ``geox celltype``."""
 
+import logging
 from pathlib import Path
 
 from mpi4py import MPI
@@ -132,9 +133,9 @@ def test_no_markers_is_refused():
         compute_celltype(Geometry(mesh=mesh, markers={"FOO": (1, 2)}))
 
 
-def _save(lv, tmp_path) -> Path:
+def _save(lv, tmp_path, suffix=".h5") -> Path:
     tmp_path = comm.bcast(tmp_path, root=0)
-    path = tmp_path / "lv.h5"
+    path = tmp_path / f"lv{suffix}"
     geo = Geometry(mesh=lv.mesh, markers=lv.markers, ffun=lv.ffun, cfun=lv.cfun, unit=lv.unit)
     geo.save(path)
     return path
@@ -143,12 +144,15 @@ def _save(lv, tmp_path) -> Path:
 def test_cli_celltype_twice(lv, tmp_path, caplog):
     path = _save(lv, tmp_path)
     runner = CliRunner()
+    caplog.set_level(logging.WARNING, logger="cardiac_geometries")
     r = runner.invoke(app, ["celltype", str(path)])
     assert r.exit_code == 0, r.output
+    assert "replacing" not in caplog.text
     first = Geometry.from_file(comm, path)
     before = _by_position(first.additional_data["celltype"])
     r = runner.invoke(app, ["celltype", str(path)])
     assert r.exit_code == 0, r.output
+    assert "replacing the celltype" in caplog.text
     second = Geometry.from_file(comm, path)
     assert list(second.additional_data) == ["celltype"]
     assert np.array_equal(_by_position(second.additional_data["celltype"]), before)
@@ -156,11 +160,20 @@ def test_cli_celltype_twice(lv, tmp_path, caplog):
     assert not list(path.parent.glob(".*celltype-tmp*"))
 
 
-def test_cli_save_failure_keeps_the_file(lv, tmp_path, monkeypatch):
-    path = _save(lv, tmp_path)
-    original = path.read_bytes() if comm.rank == 0 else None
+@pytest.mark.parametrize("suffix", [".h5", ".bp"])
+def test_cli_save_failure_keeps_the_file(lv, tmp_path, monkeypatch, suffix):
+    path = _save(lv, tmp_path, suffix)
+    snapshot = sorted(str(p.relative_to(path)) for p in path.rglob("*")) if path.is_dir() else None
+    original = path.read_bytes() if comm.rank == 0 and path.is_file() else None
 
-    def boom(self, path, backend=None):
+    def boom(self, target, backend=None):
+        # a partly written output, a directory for adios2
+        if comm.rank == 0:
+            if str(target).endswith(".bp"):
+                Path(target).mkdir()
+                (Path(target) / "partial").write_text("x")
+            else:
+                Path(target).write_text("x")
         raise OSError("disk full")
 
     monkeypatch.setattr(Geometry, "save", boom)
@@ -168,7 +181,27 @@ def test_cli_save_failure_keeps_the_file(lv, tmp_path, monkeypatch):
     assert r.exit_code != 0
     comm.Barrier()
     if comm.rank == 0:
-        assert path.read_bytes() == original
+        if original is not None:
+            assert path.read_bytes() == original
+        else:
+            assert sorted(str(p.relative_to(path)) for p in path.rglob("*")) == snapshot
         assert list(tmp_path.iterdir()) == [path]
     monkeypatch.undo()
     assert "celltype" not in Geometry.from_file(comm, path).additional_data
+
+
+def test_cli_celltype_on_a_bp_directory(lv, tmp_path):
+    path = _save(lv, tmp_path, ".bp")
+    assert path.is_dir()
+    r = CliRunner().invoke(app, ["celltype", str(path)])
+    assert r.exit_code == 0, r.output
+    comm.Barrier()
+    assert path.is_dir()
+    assert "celltype" in Geometry.from_file(comm, path).additional_data
+    assert list(path.parent.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("endo, epi", [(-0.1, 0.3), (0.3, 1.5), (0.6, 0.5)])
+def test_overlapping_thresholds_are_refused(lv, endo, epi):
+    with pytest.raises(ValueError, match=rf"{endo}.*{epi}|endo.*epi"):
+        compute_celltype(lv, endo=endo, epi=epi)

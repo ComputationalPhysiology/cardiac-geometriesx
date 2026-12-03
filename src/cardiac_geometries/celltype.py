@@ -67,6 +67,11 @@ def compute_celltype(
     """
     if space not in SPACES:
         raise ValueError(f"space must be one of {sorted(SPACES)}, not {space!r}")
+    if not (0 <= endo <= 1 and 0 <= epi <= 1 and endo + epi <= 1):
+        raise ValueError(
+            f"endo ({endo}) and epi ({epi}) must each be in [0, 1] and sum to at most 1, "
+            "or the epi threshold overrides the endo one"
+        )
     tags = _tags(geometry)
     mesh = geometry.mesh
     ffun = geometry.ffun

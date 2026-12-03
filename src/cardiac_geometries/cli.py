@@ -1892,7 +1892,7 @@ def convert_command(source: Path, out: Path, mapping: Path):
 
 
 @click.command(name="celltype", help="Compute the transmural cell type into a geometry file")
-@click.argument("file", required=True, type=click.Path(exists=True, dir_okay=False))
+@click.argument("file", required=True, type=click.Path(exists=True, dir_okay=True))
 @click.option("--endo", default=0.3, show_default=True, help="Endocardial fraction of the wall")
 @click.option("--epi", default=0.3, show_default=True, help="Epicardial fraction of the wall")
 @click.option(
@@ -1904,6 +1904,7 @@ def convert_command(source: Path, out: Path, mapping: Path):
 )
 def celltype_command(file: Path, endo: float, epi: float, space: str):
     import os
+    import shutil
 
     from .celltype import add_celltype
     from .geometry import Geometry
@@ -1919,17 +1920,31 @@ def celltype_command(file: Path, endo: float, epi: float, space: str):
         add_celltype(geo, endo=endo, epi=epi, space=space)
     except ValueError as e:
         raise click.ClickException(str(e)) from e
-    # Save beside the file and move it over, so that a failed save leaves the original
+    # Save beside the file and swap it in, so that a failed save leaves the original. The file
+    # may be a directory (adios2's .bp), which os.replace cannot put over a non-empty one.
     tmp = comm.bcast(path.with_name(f".{path.stem}.celltype-tmp{path.suffix}"), root=0)
+    old = path.with_name(f".{path.stem}.celltype-old{path.suffix}")
+
+    def remove(p: Path) -> None:
+        if p.is_dir():
+            shutil.rmtree(p)
+        else:
+            p.unlink(missing_ok=True)
+
     try:
         geo.save(tmp)
         comm.Barrier()
         if comm.rank == 0:
+            remove(old)
+            os.replace(path, old)
             os.replace(tmp, path)
+            remove(old)
         comm.Barrier()
     except BaseException:
         if comm.rank == 0:
-            tmp.unlink(missing_ok=True)
+            if not path.exists() and old.exists():
+                os.replace(old, path)
+            remove(tmp)
         raise
     if comm.rank == 0:
         click.echo(f"Wrote celltype to {file}")
