@@ -5,6 +5,7 @@ import json
 from mpi4py import MPI
 
 import dolfinx
+import numpy as np
 import pytest
 from click.testing import CliRunner
 from conftest import make_cube_geometry, write_format0
@@ -12,6 +13,7 @@ from conftest import make_cube_geometry, write_format0
 from cardiac_geometries.cli import app
 from cardiac_geometries.convert import convert
 from cardiac_geometries.geometry import Geometry
+from cardiac_geometries.metadata import FORMAT, write_metadata
 from cardiac_geometries.summary import format_summary, summarize
 
 comm = MPI.COMM_WORLD
@@ -21,7 +23,9 @@ serial_only = pytest.mark.skipif(comm.size > 1, reason="serial only")
 def test_cube_summary(tmp_path):
     tmp_path = comm.bcast(tmp_path, root=0)
     path = tmp_path / "cube.h5"
-    make_cube_geometry(comm).save(path)
+    geo = make_cube_geometry(comm)
+    geo.info = {"mesh_type": "cube", "nested": {"a": 1}}
+    geo.save(path)
     s = summarize(Geometry.from_file(comm, path), path)
     assert s["cells"] == {"Wall": {"tag": 1, "count": 162}}
     assert s["facets"] == {"EPI": {"tag": 40, "count": 108}}
@@ -37,14 +41,16 @@ def test_cube_summary(tmp_path):
     assert set(s["fibres"]) == {"f0", "s0", "n0"}
     text = format_summary(s)
     assert "EPI 40: 108" in text
-    assert "cm³" in text
+    assert "volume 0.001 cm³" in text
+    assert "fibres   f0, s0, n0 on DG0:" in text
+    assert "celltype (P1)" in text
+    assert "info     mesh_type cube" in text
+    assert "nested" not in text
 
 
 def test_mesh_only():
     mesh = dolfinx.mesh.create_unit_cube(comm, 2, 2, 2)
-    from cardiac_geometries.geometry import Geometry as G
-
-    s = summarize(G(mesh, unit="mm"))
+    s = summarize(Geometry(mesh, unit="mm"))
     assert s["backend"] is None
     assert s["facets"] == {}
     assert s["fibres"] == {}
@@ -59,8 +65,9 @@ def test_cli_inspect_json_parses(tmp_path):
     make_cube_geometry(comm).save(path)
     result = CliRunner().invoke(app, ["inspect", str(path), "--json"])
     assert result.exit_code == 0, result.output
+    expected = json.loads(json.dumps(summarize(Geometry.from_file(comm, path), path), default=str))
     if comm.rank == 0:
-        assert json.loads(result.output)["mesh"]["vertices"] == 64
+        assert json.loads(result.output) == expected
     result = CliRunner().invoke(app, ["inspect", str(path)])
     assert result.exit_code == 0
     if comm.rank == 0:
@@ -91,4 +98,50 @@ def test_rodero_like_valve_counts(rodero_like, tmp_path):
     ):
         assert s["cells"][name]["tag"] == tag
         assert counts[name] == int((geo.cfun.values == tag).sum())
-    print(format_summary(s))
+    text = format_summary(s)
+    for name, tag in (
+        ("MITRAL_VALVE", 7),
+        ("TRICUSPID_VALVE", 8),
+        ("AORTIC_VALVE", 9),
+        ("PULMONARY_VALVE", 10),
+    ):
+        assert f"{name} {tag}: {counts[name]}" in text
+
+
+def test_higher_format_exits_1(tmp_path):
+    tmp_path = comm.bcast(tmp_path, root=0)
+    path = tmp_path / "new.h5"
+    make_cube_geometry(comm).save(path)
+    write_metadata(path, comm, {"format": FORMAT + 1, "info": {}}, "h5py")
+    result = CliRunner().invoke(app, ["inspect", str(path)])
+    assert result.exit_code == 1
+    if comm.rank == 0:
+        assert f"format {FORMAT + 1}" in result.output
+
+
+def test_mesh_tags_field_is_labelled(tmp_path):
+    geo = make_cube_geometry(comm)
+    tags = geo.ffun
+    geo.additional_data["tags"] = tags
+    geo.additional_data_info["tags"] = {"description": "some tags"}
+    s = summarize(geo)
+    assert s["fields"]["tags"]["element"] == "mesh tags"
+    assert "mesh tags" in format_summary(s)
+
+
+def test_a_rank_with_no_cells():
+    def everything_to_rank_0(comm_, nparts, graph, *rest):
+        return dolfinx.cpp.graph.AdjacencyList_int32(np.zeros(graph.num_nodes, dtype=np.int32))
+
+    part = dolfinx.mesh.create_cell_partitioner(
+        everything_to_rank_0, dolfinx.mesh.GhostMode.none, 2
+    )
+    mesh = dolfinx.mesh.create_unit_cube(comm, 3, 3, 3, partitioner=part)
+    if comm.rank > 0:
+        assert mesh.topology.index_map(3).size_local == 0
+        assert mesh.topology.index_map(0).size_local == 0
+    s = summarize(Geometry(mesh, unit="mm"))
+    assert s["mesh"]["cells"] == 162
+    assert s["mesh"]["vertices"] == 64
+    assert abs(s["mesh"]["volume"] - 1) < 1e-12
+    assert s["mesh"]["bounds"] == [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]]

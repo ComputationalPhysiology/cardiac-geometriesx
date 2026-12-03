@@ -51,7 +51,26 @@ def _element(data: object) -> tuple | None:
     el = data.function_space.ufl_element()
     if el.reference_value_shape != ():
         return ("vector", tuple(int(n) for n in el.reference_value_shape), False)
-    return (el.family_name, int(el.degree), bool(getattr(el.basix_element, "discontinuous", False)))
+    return _family(el)
+
+
+def _family(el: object) -> tuple[str, int, bool]:
+    """``(family, degree, discontinuous)`` of an element, blocked or not."""
+    return (
+        el.family_name,  # type: ignore[attr-defined]
+        int(el.degree),  # type: ignore[attr-defined]
+        bool(getattr(el.basix_element, "discontinuous", False)),  # type: ignore[attr-defined]
+    )
+
+
+def describe_data(data: object) -> str:
+    """The element of a Function as ``DG0`` or ``P1``, whatever its value shape, and ``mesh
+    tags`` for a MeshTags."""
+    if isinstance(data, dolfinx.mesh.MeshTags):
+        return "mesh tags"
+    if not isinstance(data, dolfinx.fem.Function):
+        return _describe(None)
+    return _describe(_family(data.function_space.ufl_element()))
 
 
 def _describe(element: tuple | None) -> str:

@@ -39,7 +39,7 @@ def _tag_counts(
 
 
 def _field(comm: MPI.Comm, data: Any, info: dict[str, Any]) -> dict[str, Any]:
-    entry: dict[str, Any] = {"element": _check._describe(_check._element(data)), **info}
+    entry: dict[str, Any] = {"element": _check.describe_data(data), **info}
     if isinstance(data, dolfinx.fem.Function):
         x = _check._owned(data).ravel()
         entry["min"] = float(comm.allreduce(float(x.min()) if x.size else np.inf, op=MPI.MIN))
@@ -60,12 +60,6 @@ def _degree(mesh: dolfinx.mesh.Mesh) -> int:
     return int(domain.ufl_coordinate_element().degree)
 
 
-def _vector_element(u: dolfinx.fem.Function) -> str:
-    el = u.function_space.ufl_element()
-    discontinuous = bool(getattr(el.basix_element, "discontinuous", False))
-    return f"{'DG' if discontinuous else el.family_name}{int(el.degree)}"
-
-
 def summarize(geometry: Geometry, path: Path | None = None) -> dict[str, Any]:
     """Measure `geometry`. Every count is global; every rank must call it."""
     mesh = geometry.mesh
@@ -81,8 +75,10 @@ def summarize(geometry: Geometry, path: Path | None = None) -> dict[str, Any]:
         )
     )
     x = mesh.geometry.x[:, :tdim]
-    lo = np.min(comm.allgather(x.min(axis=0).tolist()), axis=0).tolist()
-    hi = np.max(comm.allgather(x.max(axis=0).tolist()), axis=0).tolist()
+    lo_local = x.min(axis=0) if len(x) else np.full(tdim, np.inf)
+    hi_local = x.max(axis=0) if len(x) else np.full(tdim, -np.inf)
+    lo = np.min(comm.allgather(lo_local.tolist()), axis=0).tolist()
+    hi = np.max(comm.allgather(hi_local.tolist()), axis=0).tolist()
 
     fibres: dict[str, Any] = {}
     arrays = {n: getattr(geometry, n) for n in ("f0", "s0", "n0")}
@@ -97,7 +93,7 @@ def summarize(geometry: Geometry, path: Path | None = None) -> dict[str, Any]:
             if owned[n].shape == owned[m].shape
         ]
         fibres[n] = {
-            "element": _vector_element(arrays[n]),
+            "element": _check.describe_data(arrays[n]),
             "max_norm_error": _check.max_norm_error(comm, owned[n]),
             "max_dot": max(dots) if dots else None,
         }
