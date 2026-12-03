@@ -49,6 +49,43 @@ def _validate(mapping: Mapping[str, Any]) -> dict[str, Any]:
     return result
 
 
+DATA_KEYS = ("cell_tags", "cells", "fibers", "fields")
+DATA_FIELD_KEYS = ("array", "unit", "values", "description")
+
+
+def load_volume_data(path: Path) -> dict[str, Any]:
+    """Read the TOML file of ``geox from-volume --data`` as the keyword arguments of
+    :func:`cardiac_geometries.mesh.from_volume`: ``cell_tags``, ``cell_names`` (the tags of
+    ``[cells]`` as integers, as in a mapping of :func:`convert`), ``fibers`` and ``fields``."""
+    with open(path, "rb") as f:
+        data = tomllib.load(f)
+    unknown = sorted(set(data) - set(DATA_KEYS))
+    if unknown:
+        raise ValueError(
+            f"Unknown keys in the data file: {', '.join(map(repr, unknown))}. "
+            f"It has {', '.join(DATA_KEYS)}."
+        )
+    result: dict[str, Any] = {}
+    if "cell_tags" in data:
+        result["cell_tags"] = str(data["cell_tags"])
+    if "cells" in data:
+        try:
+            result["cell_names"] = {int(tag): str(name) for tag, name in data["cells"].items()}
+        except ValueError as e:
+            raise ValueError(f"A tag in [cells] is not an integer: {e}") from e
+    if "fibers" in data:
+        result["fibers"] = {str(k): str(v) for k, v in data["fibers"].items()}
+    if "fields" in data:
+        for name, field in data["fields"].items():
+            unknown = sorted(set(field) - set(DATA_FIELD_KEYS))
+            if unknown:
+                raise ValueError(
+                    f"Unknown keys in [fields.{name}]: {', '.join(map(repr, unknown))}"
+                )
+        result["fields"] = {name: dict(field) for name, field in data["fields"].items()}
+    return result
+
+
 def function_names(path: Path, backend: str) -> list[str]:
     """The names of the functions the io4dolfinx file `path` holds. io4dolfinx's adios2 backend
     cannot list them, so there they are the names that have both ``<name>_values`` and

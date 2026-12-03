@@ -369,6 +369,16 @@ def ukb(
     show_default=True,
 )
 @click.option("--fiber-space", default="P_1", type=str, help="Fiber space", show_default=True)
+@click.option(
+    "--data",
+    "data_file",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False),
+    help=(
+        "TOML file with cell_tags = ARRAY, [cells] (tag = name), [fibers] (f0 = ARRAY, ...) and "
+        "[fields.NAME] (array, unit, values or description): arrays of the volume to read"
+    ),
+)
 @unit_option(required=True)
 @io_backend_option
 @export_option
@@ -381,6 +391,7 @@ def from_volume(
     create_fibers: bool = False,
     fiber_method: str = "ldrb",
     fiber_space: str = "P_1",
+    data_file: str | None = None,
     unit: str | None = None,
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
@@ -390,18 +401,29 @@ def from_volume(
         if not sep or not name or not file:
             raise click.BadParameter(f"Expected NAME=FILE, got {item!r}", param_hint="--surface")
         parsed[name] = Path(file)
-    mesh.from_volume(
-        outdir=Path(outdir),
-        volume=Path(volume),
-        surfaces=parsed,
-        scale=scale,
-        tol=tol,
-        create_fibers=create_fibers,
-        fiber_method=fiber_method,
-        fiber_space=fiber_space,
-        unit=unit,
-        io_backend=io_backend,
-    )
+    data: dict = {}
+    try:
+        if data_file is not None:
+            from .convert import load_volume_data
+
+            data = load_volume_data(Path(data_file))
+        mesh.from_volume(
+            outdir=Path(outdir),
+            volume=Path(volume),
+            surfaces=parsed,
+            scale=scale,
+            tol=tol,
+            create_fibers=create_fibers,
+            fiber_method=fiber_method,
+            fiber_space=fiber_space,
+            unit=unit,
+            io_backend=io_backend,
+            **data,
+        )
+    except ValueError as e:
+        if data_file is None:
+            raise
+        raise click.ClickException(str(e)) from e
 
 
 @click.command(help="Create LV ellipsoidal geometry")

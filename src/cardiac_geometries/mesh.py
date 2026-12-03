@@ -5,8 +5,10 @@ import json
 import math
 import typing
 import warnings
+from collections.abc import Mapping
 from importlib.metadata import metadata
 from pathlib import Path
+from typing import Any
 
 from mpi4py import MPI
 
@@ -2279,6 +2281,124 @@ def _read_surfaces(surfaces: dict, scale: float) -> dict[str, tuple[np.ndarray, 
     return out
 
 
+def _cell_regions(
+    volume: Path,
+    cell_tags: str,
+    cell_names: Mapping[int, str] | None,
+    mesh: dolfinx.mesh.Mesh,
+    arrays: tuple[list[str], list[str]],
+    markers: dict[str, tuple[int, int]],
+) -> np.ndarray:
+    """The tag of each owned cell from the cell-data array `cell_tags`; adds the names of the
+    tags to `markers` (replacing ``Wall``)."""
+    comm = mesh.comm
+    if cell_tags not in arrays[1]:
+        raise ValueError(
+            f"cell_tags: {cell_tags!r} is not cell data of the volume. Its cell data are "
+            f"{', '.join(arrays[1]) or 'none'}"
+        )
+    f = _read_array(volume, cell_tags, mesh, arrays, "cell_tags")
+    if f.function_space.value_size != 1:
+        raise ValueError(f"cell_tags: {cell_tags!r} has several components; tags are one integer")
+    n = mesh.topology.index_map(mesh.topology.dim).size_local
+    raw = np.asarray(f.x.array[:n], dtype=float)
+    if comm.allreduce(bool(np.any(raw != np.round(raw))), op=MPI.LOR):
+        raise ValueError(f"cell_tags: {cell_tags!r} holds values that are not integer")
+    values = np.round(raw).astype(np.int32)
+    present = sorted(set().union(*comm.allgather(set(values.tolist()))))
+    names = {int(t): str(n) for t, n in (cell_names or {}).items()}
+    unnamed = [t for t in present if t not in names]
+    if unnamed or not cell_names:
+        raise ValueError(
+            f"cell_names has no name for the tag(s) {', '.join(map(str, unnamed))} of "
+            f"{cell_tags!r}; the tags are {', '.join(map(str, present))}"
+        )
+    taken = {n for n, (_, dim) in markers.items() if dim == 2}
+    clash = sorted(set(names.values()) & taken)
+    if clash or len(set(names.values())) != len(names):
+        raise ValueError(f"cell_names {names} repeat a name or use a facet marker {clash}")
+    for name in [k for k, (_, dim) in markers.items() if dim == 3]:
+        del markers[name]
+    markers.update({name: (tag, 3) for tag, name in names.items()})
+    return values
+
+
+FIBER_NAMES = ("f0", "s0", "n0")
+FIELD_ENTRY_KEYS = ("array", "unit", "values", "description")
+
+
+def _array_names(volume: Path, comm: MPI.Comm) -> tuple[list[str], list[str]]:
+    """The names of the point data and of the cell data in `volume`, read on rank 0."""
+    import pyvista
+
+    names: tuple[list[str], list[str]] | Exception | None = None
+    if comm.rank == 0:
+        try:
+            grid = pyvista.read(volume)
+            names = (list(grid.point_data), list(grid.cell_data))
+        except Exception as e:
+            names = e
+    names = comm.bcast(names, root=0)
+    if isinstance(names, Exception):
+        raise names
+    assert names is not None
+    return names
+
+
+def _read_array(
+    volume: Path,
+    name: str,
+    mesh: dolfinx.mesh.Mesh,
+    arrays: tuple[list[str], list[str]],
+    what: str,
+) -> dolfinx.fem.Function:
+    """The point data (P1) or cell data (DG0) `name` of `volume` as a Function on `mesh`.
+
+    Both go by the file's own ordering of its points and cells, which `scale` does not change.
+    """
+    import io4dolfinx
+
+    point_names, cell_names = arrays
+    if name in point_names:
+        reader = io4dolfinx.read_point_data
+    elif name in cell_names:
+        reader = io4dolfinx.read_cell_data
+    else:
+        raise ValueError(
+            f"{what}: the volume has no array {name!r}. Its point data are "
+            f"{', '.join(point_names) or 'none'}; its cell data are "
+            f"{', '.join(cell_names) or 'none'}"
+        )
+    return reader(Path(volume), name, mesh, backend="pyvista")
+
+
+def _check_volume_data(
+    cell_tags: str | None,
+    cell_names: Mapping[int, str] | None,
+    fibers: Mapping[str, str] | None,
+    fields: Mapping[str, Mapping[str, Any]] | None,
+    create_fibers: bool,
+) -> None:
+    """The refusals that need no file."""
+    if cell_names and cell_tags is None:
+        raise ValueError("cell_names needs cell_tags, the cell-data array holding the tags")
+    if fibers and create_fibers:
+        raise ValueError("Give either fibers (read from the volume) or create_fibers, not both")
+    unknown = sorted(set(fibers or {}) - set(FIBER_NAMES))
+    if unknown:
+        raise ValueError(
+            f"fibers has {', '.join(map(repr, unknown))}; the names are {', '.join(FIBER_NAMES)}"
+        )
+    for name, entry in (fields or {}).items():
+        extra = sorted(set(entry) - set(FIELD_ENTRY_KEYS))
+        if extra:
+            raise ValueError(f"field {name!r} has unknown keys {', '.join(map(repr, extra))}")
+        if "array" not in entry:
+            raise ValueError(f"field {name!r} lacks array")
+        if not any(k in entry for k in ("unit", "values", "description")):
+            raise ValueError(f"field {name!r} needs one of unit, values or description")
+
+
 def from_volume(
     outdir: str | Path,
     volume,
@@ -2296,6 +2416,10 @@ def from_volume(
     unit: str | None = None,
     io_backend: str = DEFAULT_IO_BACKEND,
     petsc_options: dict | None = None,
+    cell_tags: str | None = None,
+    cell_names: Mapping[int, str] | None = None,
+    fibers: Mapping[str, str] | None = None,
+    fields: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> Geometry:
     """A geometry from a tetrahedral volume mesh and labelled boundary surfaces, e.g. a patient
     mesh made with another tool.
@@ -2338,6 +2462,22 @@ def from_volume(
         io4dolfinx backend for the saved geometry
     petsc_options : dict, optional
         PETSc options for the Laplace solves of the fiber method (fenicsx-ldrb's default if None)
+    cell_tags : str | None
+        A cell-data array of integer tags. Without it every cell is ``Wall`` (1)
+    cell_names : Mapping[int, str] | None
+        The name of each tag in ``cell_tags``; every tag in the data needs one. Use the names of
+        the cell regions of the standard (``LV_WALL``, ``MITRAL_VALVE``, ``Bath``, …)
+    fibers : Mapping[str, str] | None
+        ``{"f0": array, "s0": array, "n0": array}``, names of arrays in the volume read instead of
+        computed (``check`` wants ``f0`` and ``s0`` together). Point data stay on P1 and cell
+        data on DG0; they are not normalised, so :func:`cardiac_geometries.check.check` reports
+        a deviation. Excludes ``create_fibers``
+    fields : Mapping[str, Mapping[str, Any]] | None
+        ``{name: {"array": array, "unit": ..., "values": ..., "description": ...}}``: arrays
+        copied in as fields, at least one of ``unit``, ``values`` and ``description`` each
+
+    The arrays of the volume are matched to the mesh by the file's own point and cell order, so
+    ``scale`` cannot move them.
 
     Returns
     -------
@@ -2355,6 +2495,7 @@ def from_volume(
 
     if (surfaces is None) == (rule is None):
         raise ValueError("Give exactly one of surfaces and rule")
+    _check_volume_data(cell_tags, cell_names, fibers, fields, create_fibers)
     outdir = Path(outdir)
     if comm.rank == 0:
         outdir.mkdir(parents=True, exist_ok=True)
@@ -2380,6 +2521,20 @@ def from_volume(
         raise ImportError(
             "Reading the volume needs pyvista: pip install cardiac-geometriesx[pyvista]"
         ) from e
+    arrays = _array_names(Path(volume), comm)
+    wanted = (
+        ([("cell_tags", cell_tags)] if cell_tags else [])
+        + [(f"fibers[{k}]", v) for k, v in (fibers or {}).items()]
+        + [(f"fields[{k}]", v["array"]) for k, v in (fields or {}).items()]
+        + [("rule_data", n) for n in (rule_data or [])]
+    )
+    for what, name in wanted:
+        if name not in arrays[0] and name not in arrays[1]:
+            raise ValueError(
+                f"{what}: the volume has no array {name!r}. Its point data are "
+                f"{', '.join(arrays[0]) or 'none'}; its cell data are "
+                f"{', '.join(arrays[1]) or 'none'}"
+            )
     # Double precision whatever the file stores (e.g. legacy VTK in float32): the fiber methods
     # need it
     with dolfinx.common.Timer(TIMER_READ_VOLUME):
@@ -2420,9 +2575,11 @@ def from_volume(
     order = np.argsort(facets)
     ffun = dolfinx.mesh.meshtags(mesh, tdim - 1, facets[order], values[order])
     cells = np.arange(mesh.topology.index_map(tdim).size_local, dtype=np.int32)
-    cfun = dolfinx.mesh.meshtags(
-        mesh, tdim, cells, np.full(len(cells), markers["Wall"][0], np.int32)
-    )
+    if cell_tags is None:
+        cell_values = np.full(len(cells), markers["Wall"][0], np.int32)
+    else:
+        cell_values = _cell_regions(volume, cell_tags, cell_names, mesh, arrays, markers)
+    cfun = dolfinx.mesh.meshtags(mesh, tdim, cells, cell_values)
     ffun.name, cfun.name = "Facet tags", "Cell tags"
     info = {
         "unit": unit,
@@ -2431,6 +2588,9 @@ def from_volume(
         "rule_data": list(rule_data or []),
         "scale": scale,
         "tol": tol,
+        "cell_tags": cell_tags,
+        "fibers": dict(fibers) if fibers else None,
+        "fields": {k: v["array"] for k, v in (fields or {}).items()} or None,
         "fiber_method": fiber_method if create_fibers else None,
         "fiber_space": fiber_space,
         "fiber_angle_endo": fiber_angle_endo,
@@ -2442,7 +2602,20 @@ def from_volume(
         (outdir / "markers.json").write_text(json.dumps(markers, default=utils.json_serial))
         (outdir / "info.json").write_text(json.dumps(info, default=utils.json_serial))
 
-    fibers: dict = {}
+    microstructure_fibers: dict = {}
+    if fibers:
+        with dolfinx.common.Timer(TIMER_READ_POINT_DATA):
+            microstructure_fibers = {
+                k: _read_array(volume, name, mesh, arrays, f"fibers[{k}]")
+                for k, name in fibers.items()
+            }
+    additional_data: dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function] = {}
+    additional_data_info: dict[str, dict[str, Any]] = {}
+    for name, entry in (fields or {}).items():
+        additional_data[name] = _read_array(volume, entry["array"], mesh, arrays, f"fields[{name}]")
+        additional_data_info[name] = {
+            k: entry[k] for k in ("unit", "values", "description") if k in entry
+        }
     if create_fibers:
         from .fibers import ldrb_fibers
 
@@ -2465,7 +2638,7 @@ def from_volume(
                 petsc_options=petsc_options,
                 **angles,
             )
-        fibers = microstructure._asdict()
+        microstructure_fibers = microstructure._asdict()
 
     with dolfinx.common.Timer(TIMER_SAVE):
         save_geometry(
@@ -2478,9 +2651,11 @@ def from_volume(
             ffun=ffun,
             efun=None,
             vfun=None,
-            f0=fibers.get("f0", None),
-            s0=fibers.get("s0", None),
-            n0=fibers.get("n0", None),
+            f0=microstructure_fibers.get("f0", None),
+            s0=microstructure_fibers.get("s0", None),
+            n0=microstructure_fibers.get("n0", None),
+            additional_data=additional_data,
+            additional_data_info=additional_data_info,
         )
     return Geometry(
         unit=unit,
@@ -2490,8 +2665,10 @@ def from_volume(
         ffun=ffun,
         efun=None,
         vfun=None,
-        f0=fibers.get("f0", None),
-        s0=fibers.get("s0", None),
-        n0=fibers.get("n0", None),
+        f0=microstructure_fibers.get("f0", None),
+        s0=microstructure_fibers.get("s0", None),
+        n0=microstructure_fibers.get("n0", None),
         info=info,
+        additional_data=additional_data,
+        additional_data_info=additional_data_info,
     )

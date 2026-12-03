@@ -152,7 +152,11 @@ def write_format0(path: Path, geometry: Geometry) -> None:
 
 
 def make_shell(path):
-    """A tetrahedral shell written as volume.vtu and one .ply per surface (rank 0), with pyvista."""
+    """A tetrahedral shell written as volume.vtu and one .ply per surface (rank 0), with pyvista.
+
+    The volume has point data ``height`` and cell data ``tissue`` (1 where the cell midpoint has
+    x < 0, else 2), ``fibre_dir`` (1, 0, 0) and ``sheet_dir`` (0, 1, 0).
+    """
     import gmsh
     import pyvista
 
@@ -176,6 +180,10 @@ def make_shell(path):
     tets = index[nodes.astype(np.int64)].reshape(-1, 4)
     grid = pyvista.UnstructuredGrid({pyvista.CellType.TETRA: tets}, points)
     grid.point_data["height"] = points[:, 2]
+    middle = points[tets].mean(axis=1)
+    grid.cell_data["tissue"] = np.where(middle[:, 0] < 0, 1, 2).astype(np.int32)
+    grid.cell_data["fibre_dir"] = np.tile([1.0, 0.0, 0.0], (len(tets), 1))
+    grid.cell_data["sheet_dir"] = np.tile([0.0, 1.0, 0.0], (len(tets), 1))
     grid.save(path / "volume.vtu")
     faces = labelled.boundary_faces(tets)
     centre = points[faces].mean(axis=1)
