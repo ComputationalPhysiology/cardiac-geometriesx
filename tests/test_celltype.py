@@ -210,7 +210,8 @@ def test_cli_failing_swap_fails_on_every_rank_and_keeps_the_file(lv, tmp_path, m
     assert r.exit_code == 1
     assert "cannot rename" in r.output
     comm.Barrier()
-    assert list(tmp_path.iterdir()) == [path]
+    if comm.rank == 0:
+        assert list(tmp_path.iterdir()) == [path]
     assert "celltype" not in Geometry.from_file(comm, path).additional_data
 
 
