@@ -71,6 +71,8 @@ def test_cli_from_volume_needs_a_unit(shell, tmp_path):
         args += ["--surface", f"{name}={file}"]
     res = CliRunner().invoke(cli.app, ["from-volume", *args])
     assert res.exit_code != 0
+    assert isinstance(res.exception, ValueError)
+    assert "needs unit=" in str(res.exception) and "mm" in str(res.exception)
 
 
 def test_slab_passes_its_unit_to_slab_dolfinx(tmp_path, monkeypatch):

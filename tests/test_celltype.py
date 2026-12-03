@@ -74,7 +74,7 @@ def _boundary_values(geo, f, groups):
     return [np.array([f.x.array[d] for d in sorted(s - shared)]) for s in dofs], len(shared)
 
 
-def test_lv_ellipsoid(lv, capsys):
+def test_lv_ellipsoid(lv):
     f = compute_celltype(lv)
     counts = _counts(f)
     print("LV counts (endo, epi, mid):", counts)
@@ -187,6 +187,30 @@ def test_cli_save_failure_keeps_the_file(lv, tmp_path, monkeypatch, suffix):
             assert sorted(str(p.relative_to(path)) for p in path.rglob("*")) == snapshot
         assert list(tmp_path.iterdir()) == [path]
     monkeypatch.undo()
+    assert "celltype" not in Geometry.from_file(comm, path).additional_data
+
+
+@pytest.mark.parametrize("suffix", [".h5", ".bp"])
+def test_cli_failing_swap_fails_on_every_rank_and_keeps_the_file(lv, tmp_path, monkeypatch, suffix):
+    """Rank 0 fails to move the new file into place: every rank must raise the same error
+    (a rank left at a barrier would hang), and the original must stay."""
+    import os
+
+    path = _save(lv, tmp_path, suffix)
+    real = os.replace
+
+    def replace(src, dst, *args, **kwargs):
+        if "celltype-tmp" in str(src):
+            raise OSError("cannot rename")
+        return real(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", replace)
+    r = CliRunner(env={"COLUMNS": "400"}).invoke(app, ["celltype", str(path)])
+    monkeypatch.undo()
+    assert r.exit_code == 1
+    assert "cannot rename" in r.output
+    comm.Barrier()
+    assert list(tmp_path.iterdir()) == [path]
     assert "celltype" not in Geometry.from_file(comm, path).additional_data
 
 

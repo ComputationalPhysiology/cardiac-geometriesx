@@ -1,7 +1,10 @@
 """Helpers shared by the tests: a small geometry holding every kind of data a geometry file
 holds, and a writer of the file layout that cardiac-geometriesx wrote before format 1."""
 
+import functools
 import json
+import shutil
+import tempfile
 from pathlib import Path
 
 from mpi4py import MPI
@@ -15,6 +18,36 @@ from cardiac_geometries import labelled, utils
 from cardiac_geometries.geometry import Geometry, infer_io_backend
 
 CELLTYPE_VALUES = {"endo": 0, "epi": 1, "mid": 2}
+
+
+@functools.cache
+def adios2_cannot_read_time_names() -> bool:
+    """Whether io4dolfinx's adios2 backend fails to read back a function whose name contains
+    ``_time``: it lists a file's functions by splitting the variable names on ``_time``, so
+    ``a_time`` is listed as ``a`` and reading it raises KeyError. The probe writes such a
+    function into a temporary ``.bp`` and reads it back, once per session and on every rank,
+    which all agree. When io4dolfinx fixes it the strict xfails of the tests that need such a
+    name stop applying, instead of turning the suite red."""
+    comm = MPI.COMM_WORLD
+    folder = Path(comm.bcast(tempfile.mkdtemp() if comm.rank == 0 else None, root=0))
+    failed = False
+    try:
+        path = folder / "probe.bp"
+        mesh = dolfinx.mesh.create_unit_cube(comm, 1, 1, 1)
+        V = dolfinx.fem.functionspace(mesh, ("P", 1))
+        u = dolfinx.fem.Function(V, name="a_time")
+        io4dolfinx.write_mesh(mesh=mesh, filename=path, backend="adios2")
+        io4dolfinx.write_function(u=u, filename=path, name="a_time", backend="adios2")
+        try:
+            v = dolfinx.fem.Function(V, name="a_time")
+            io4dolfinx.read_function(u=v, filename=path, name="a_time", backend="adios2")
+        except KeyError:
+            failed = True
+    finally:
+        comm.barrier()
+        if comm.rank == 0:
+            shutil.rmtree(folder, ignore_errors=True)
+    return bool(comm.allreduce(failed, op=MPI.LOR))
 
 
 def celltype_value(x: np.ndarray) -> np.ndarray:

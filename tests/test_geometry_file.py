@@ -13,6 +13,7 @@ import pytest
 from conftest import (
     CELLTYPE_VALUES,
     activation_time_value,
+    adios2_cannot_read_time_names,  # noqa: F401, used by ADIOS2_TIME_NAME's condition
     celltype_value,
     make_cube_geometry,
     write_format0,
@@ -29,6 +30,8 @@ BACKENDS = pytest.mark.parametrize(
 )
 
 ADIOS2_TIME_NAME = pytest.mark.xfail(
+    # a string, so that it is evaluated at the test, and the probe runs once per session
+    condition="adios2_cannot_read_time_names()",
     strict=True,
     raises=KeyError,
     reason=(
@@ -353,7 +356,6 @@ def test_refine_keeps_unit(tmp_path):
     comm = MPI.COMM_WORLD
     outdir = comm.bcast(tmp_path, root=0) / "lv"
     geo = cg.mesh.lv_ellipsoid(outdir, create_fibers=True, comm=comm)
-    geo.unit = "mm"  # by hand: the generators record no unit yet
     refined = geo.refine(1)
     assert refined.unit == "mm"
 

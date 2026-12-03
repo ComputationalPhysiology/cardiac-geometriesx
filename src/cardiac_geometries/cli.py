@@ -84,8 +84,15 @@ def _export_generated(outdir: Path, io_backend: str) -> None:
         logger.warning(f"Not exporting for ParaView. {PYVISTA_MESSAGE}")
         return
     path = geometry_path(outdir, io_backend)
-    geo = Geometry.from_file(comm=comm, path=path)
-    export(geo, outdir / "viz")
+    # The geometry is written by now, so a failing export must not fail the command
+    try:
+        geo = Geometry.from_file(comm=comm, path=path)
+        export(geo, outdir / "viz")
+    except Exception as e:
+        logger.warning(
+            f"The geometry was written to {path}, but exporting it for ParaView failed "
+            f"({type(e).__name__}: {e}). Run `geox export {path}` to try again."
+        )
 
 
 def unit_option(default: str | None = None, required: bool = False):
@@ -2058,21 +2065,41 @@ def celltype_command(file: Path, endo: float, epi: float, space: str):
         else:
             p.unlink(missing_ok=True)
 
-    try:
-        geo.save(tmp)
-        comm.Barrier()
-        if comm.rank == 0:
-            remove(old)
-            os.replace(path, old)
-            os.replace(tmp, path)
-            remove(old)
-        comm.Barrier()
-    except BaseException:
+    def restore() -> None:
         if comm.rank == 0:
             if not path.exists() and old.exists():
                 os.replace(old, path)
             remove(tmp)
+
+    try:
+        geo.save(tmp)
+    except BaseException:
+        restore()
         raise
+    comm.Barrier()
+    # Rank 0 alone moves the files, so it tells the others whether it succeeded: a rank that
+    # raised alone would leave the rest waiting at the next collective call
+    error: str | None = None
+    if comm.rank == 0:
+        try:
+            remove(old)
+            os.replace(path, old)
+            os.replace(tmp, path)
+            remove(old)
+        except Exception as e:
+            error = f"{type(e).__name__}: {e}"
+            try:
+                restore()
+            except Exception as e2:
+                error += f" (and restoring the original failed: {type(e2).__name__}: {e2})"
+        except BaseException:
+            restore()
+            raise
+    error = comm.bcast(error, root=0)
+    if error is not None:
+        raise click.ClickException(
+            f"Could not replace {path} with the file holding the celltype: {error}"
+        )
     if comm.rank == 0:
         click.echo(f"Wrote celltype to {file}")
 

@@ -22,7 +22,9 @@ The file is an [io4dolfinx](https://github.com/scientificcomputing/io4dolfinx) f
   stored as its UTF-8 bytes in a `uint8` array, because that is the form both backends store.
 
 `.h5` means the `h5py` backend (the default, and what pulse, beat and simcardemsx write) and
-`.bp` means `adios2`. Both hold format 1.
+`.bp` means `adios2`. Both hold format 1. Until io4dolfinx's fix is released, a `.bp` file cannot
+hold a field whose name contains `_time` (for example `activation_time`): it can be written but
+not read back, so use `.h5` for such files.
 
 `Geometry.save(path)` writes the file and nothing beside it. `Geometry.from_file(comm, path)`
 reads it. The metadata of a converted ventricle looks like this (the elements are shown
@@ -65,10 +67,10 @@ and JSON files beside it (`markers_<stem>.json`, `info_<stem>.json`,
 `microstructure_<stem>.json` and `additional_data_<stem>.json`). An old generator's folder also
 holds an `info.json`.
 
-- `Geometry.from_file` reads both. For format 0 it reads those of the four JSON files that exist. Such a
-  geometry has no unit, and `check` reports that (C1 and C2). A folder's `info.json` is not read
-  by `from_file`: only `convert` reads it, and merges it into the converted file's
-  `info["source_info"]`.
+- `Geometry.from_file` reads both. For format 0 it reads those of the four JSON files that
+  exist. Such a geometry has no unit, and `check` reports that (C1 and C2). A folder's
+  `info.json` is not read by `from_file`: only `convert` reads it, and merges it into the
+  converted file's `info["source_info"]`.
 - `Geometry.save` always writes format 1. It deletes the four old JSON files of the same stem
   (`markers_<stem>.json`, `info_<stem>.json`, `microstructure_<stem>.json` and
   `additional_data_<stem>.json`), which would describe another file.

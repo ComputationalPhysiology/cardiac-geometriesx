@@ -164,6 +164,22 @@ def test_generator_without_pyvista_warns(monkeypatch, tmp_path, caplog):
     assert "pip install cardiac-geometriesx[pyvista]" in caplog.text
 
 
+@serial_only
+def test_a_failing_export_after_a_generator_only_warns(monkeypatch, tmp_path, caplog):
+    import cardiac_geometries.export as export_module
+
+    def boom(geo, folder):
+        raise RuntimeError("no display")
+
+    monkeypatch.setattr(export_module, "export", boom)
+    out = tmp_path / "a"
+    res = CliRunner().invoke(cli.lv_ellipsoid, [str(out), "--psize-ref", "6"])
+    assert res.exit_code == 0, res.output
+    assert (out / "geometry.h5").exists()
+    assert str(out / "geometry.h5") in caplog.text
+    assert "geox export" in caplog.text and "no display" in caplog.text
+
+
 @pytest.mark.skipif(comm.size == 1, reason="needs more than one rank")
 def test_generator_on_several_ranks_does_not_export(tmp_path, caplog):
     out = comm.bcast(tmp_path, root=0) / "a"
@@ -184,7 +200,8 @@ def test_export_puts_every_value_on_its_own_cell_or_point(tmp_path):
     mid = dolfinx.mesh.compute_midpoints(mesh_, tdim, np.arange(ncells, dtype=np.int32))
 
     def rule(p):
-        return (1 + (p[:, 0] > 0.5) + 2 * (p[:, 1] > 0.5)).astype(np.int32)
+        # not 0.5: the cube's cell midpoints lie exactly there
+        return (1 + (p[:, 0] > 0.46) + 2 * (p[:, 1] > 0.46)).astype(np.int32)
 
     geo.cfun = dolfinx.mesh.meshtags(mesh_, tdim, np.arange(ncells, dtype=np.int32), rule(mid))
 
