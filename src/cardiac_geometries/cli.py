@@ -1854,6 +1854,24 @@ def check_command(file: Path):
         raise SystemExit(1)
 
 
+@click.command(name="inspect", help="Print what a geometry file holds")
+@click.argument("file", required=True, type=click.Path(exists=True, dir_okay=False))
+@click.option("--json", "as_json", is_flag=True, help="Print the summary as JSON")
+def inspect_command(file: Path, as_json: bool):
+    from .geometry import Geometry
+    from .metadata import FormatError
+    from .summary import format_summary, summarize
+
+    comm = MPI.COMM_WORLD
+    try:
+        geo = Geometry.from_file(comm=comm, path=file)
+    except FormatError as e:
+        raise click.ClickException(str(e)) from e
+    summary = summarize(geo, Path(file))
+    if comm.rank == 0:
+        click.echo(json.dumps(summary, default=str) if as_json else format_summary(summary))
+
+
 @click.command(name="convert", help="Convert an existing geometry into one file of format 1")
 @click.argument("source", required=True, type=click.Path(exists=True))
 @click.argument("out", required=True, type=click.Path(dir_okay=False))
@@ -1875,6 +1893,7 @@ def convert_command(source: Path, out: Path, mapping: Path):
 
 app.add_command(check_command)
 app.add_command(convert_command)
+app.add_command(inspect_command)
 app.add_command(lv_ellipsoid)
 app.add_command(lv_ellipsoid_2D)
 app.add_command(biv_ellipsoid)

@@ -67,6 +67,16 @@ def _global_max(comm: MPI.Comm, x: np.ndarray) -> float:
     return float(comm.allreduce(float(np.max(x)) if x.size else 0.0, op=MPI.MAX))
 
 
+def max_norm_error(comm: MPI.Comm, a: np.ndarray) -> float:
+    """The global largest ``| |a| - 1 |`` over the rows of `a`."""
+    return _global_max(comm, np.abs(np.linalg.norm(a, axis=1) - 1.0))
+
+
+def max_dot(comm: MPI.Comm, a1: np.ndarray, a2: np.ndarray) -> float:
+    """The global largest ``|a1 . a2|`` over the rows."""
+    return _global_max(comm, np.abs(np.sum(a1 * a2, axis=1)))
+
+
 def _untagged_exterior_facets(geometry: Geometry) -> tuple[int, int]:
     """The global number of exterior facets, and of those with no tag."""
     mesh = geometry.mesh
@@ -161,12 +171,12 @@ def check(geometry: Geometry) -> list[Problem]:
         add("C7", "error", "only one of f0 and s0 is present")
     arrays = {n: _owned(u) for n, u in fibres.items()}
     for n, a in arrays.items():
-        dev = _global_max(comm, np.abs(np.linalg.norm(a, axis=1) - 1.0))
+        dev = max_norm_error(comm, a)
         if dev > FIBRE_TOL:
             add("C7", "error", f"|{n}| - 1 is {dev:.3g} at most, above {FIBRE_TOL:g}")
     for (n1, a1), (n2, a2) in combinations(arrays.items(), 2):
         if a1.shape == a2.shape:
-            dot = _global_max(comm, np.abs(np.sum(a1 * a2, axis=1)))
+            dot = max_dot(comm, a1, a2)
             if dot > FIBRE_TOL:
                 add("C7", "error", f"|{n1}·{n2}| is {dot:.3g} at most, above {FIBRE_TOL:g}")
 
