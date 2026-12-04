@@ -33,7 +33,6 @@ def ldrb_fibers(
     clipped: bool = False,
     fiber_method: str = "ldrb",
     coordinates=None,
-    domain: tuple | None = None,
     **kwargs,
 ):
     """Create fibers with a Laplace-Dirichlet rule-based method from fenicsx-ldrb.
@@ -50,13 +49,10 @@ def ldrb_fibers(
     `coordinates` is a :class:`cardiac_coordinates.Coordinates` whose Laplace
     solutions the fibers use instead of solving their own (the ``coordinates``
     argument of `ldrb.dolfinx_ldrb` and `ldrb.dolfinx_doste`): computed with
-    ``fiber_methods=("bayer",)`` for "ldrb" and ``("doste",)`` for "doste"
-    (:data:`cardiac_geometries.coordinates.FIBER_LAPLACE`), on the mesh the
-    fibers are computed on. `domain` is that mesh, its facet tags and the parent
-    cells of a submesh (None for `mesh` itself), from
-    :func:`cardiac_geometries.coordinates.geometry_domain`; by default it is made
-    here, which for a closed geometry is a new submesh, so give the domain the
-    coordinates were computed on.
+    ``fiber_methods=("bayer",)`` for "ldrb" and ``("doste",)`` for "doste",
+    on the mesh object the fibers are computed on: `mesh` itself, as only a
+    geometry without cavities allows here (the generators pass the wall submesh
+    of a closed geometry themselves).
 
     Returns
     -------
@@ -64,6 +60,25 @@ def ldrb_fibers(
         The output from fenicsx-ldrb, on the mesh it was computed on (the wall
         for geometries with cavities), and the fibers on `mesh`.
     """
+    return _ldrb_fibers(
+        mesh, ffun, markers, cfun, clipped, fiber_method, coordinates, None, **kwargs
+    )
+
+
+def _ldrb_fibers(
+    mesh: dolfinx.mesh.Mesh,
+    ffun: dolfinx.mesh.MeshTags | None,
+    markers: dict[str, tuple[int, int]],
+    cfun: dolfinx.mesh.MeshTags | None,
+    clipped: bool,
+    fiber_method: str,
+    coordinates,
+    domain: tuple | None,
+    **kwargs,
+):
+    """:func:`ldrb_fibers` on `domain` (the mesh, its facet tags and the parent cells of a
+    submesh, None for `mesh` itself; `cardiac_geometries.coordinates._geometry_domain`), the
+    mesh object `coordinates` were computed on. With `domain` None it is made here."""
     try:
         import ldrb
     except ImportError as ex:

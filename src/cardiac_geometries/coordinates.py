@@ -27,9 +27,9 @@ logger = logging.getLogger(__name__)
 #: The coordinate methods, in the order of the documentation.
 METHODS: tuple[str, ...] = ("cobiveco", "uvc")
 
-#: The name in cardiac-coordinates (``fiber_methods`` of :func:`cardiac_coordinates.compute`)
-#: of the Laplace solutions of each fiber method of fenicsx-ldrb.
-FIBER_LAPLACE: dict[str, str] = {"ldrb": "bayer", "doste": "doste"}
+# The name in cardiac-coordinates (``fiber_methods`` of `cardiac_coordinates.compute`) of the
+# Laplace solutions of each fiber method of fenicsx-ldrb.
+_FIBER_LAPLACE: dict[str, str] = {"ldrb": "bayer", "doste": "doste"}
 
 #: What each coordinate field is, for the ``description`` of the saved field; the package's
 #: documentation (``cardiac_coordinates.Coordinates`` and ``cardiac_coordinates.uvc.UVC``) has
@@ -104,7 +104,7 @@ def is_closed(markers: dict[str, tuple[int, int]]) -> bool:
     return any(name.endswith("_CAVITY") for name in markers)
 
 
-def geometry_domain(
+def _geometry_domain(
     mesh: dolfinx.mesh.Mesh,
     ffun: dolfinx.mesh.MeshTags,
     cfun: dolfinx.mesh.MeshTags | None,
@@ -116,7 +116,7 @@ def geometry_domain(
     On a closed geometry (:func:`is_closed`) the ``Wall`` submesh
     (:func:`cardiac_geometries.utils.extract_submesh`): its mesh, facet tags and the parent cell
     of each of its cells. Otherwise `mesh` and `ffun` themselves, and None. Passing the same
-    domain to :func:`compute_coordinates` and :func:`cardiac_geometries.fibers.ldrb_fibers`
+    domain to :func:`_compute_coordinates` and :func:`cardiac_geometries.fibers._ldrb_fibers`
     lets the fibers take their Laplace solutions from the coordinates (the same mesh object).
 
     Raises
@@ -179,8 +179,6 @@ def compute_coordinates(
     methods: Sequence[str],
     options: dict[str, dict] | None = None,
     fiber_methods: Sequence[str] = (),
-    domain: tuple[dolfinx.mesh.Mesh, dolfinx.mesh.MeshTags, npt.NDArray[np.int32] | None]
-    | None = None,
 ) -> tuple[dict[str, dict[str, dolfinx.fem.Function]], dict[str, Any]]:
     """Compute the coordinates `methods` of a geometry with cardiac-coordinates. Collective.
 
@@ -200,12 +198,9 @@ def compute_coordinates(
         given to that method (in the package's names).
     fiber_methods
         Passed to the Cobiveco computation, whose result then holds the Laplace solutions of
-        these fiber methods (``"bayer"``, ``"doste"``; see :data:`FIBER_LAPLACE`); not used by
-        UVC. ``"doste"`` needs CobivecoX and is left out where the package computes plain
-        Cobiveco: that result then lacks Doste's solutions.
-    domain
-        The mesh to compute on, from :func:`geometry_domain`; by default made here. Give it to
-        compute the fibers on the same mesh object.
+        these fiber methods (``"bayer"``, ``"doste"``); not used by UVC. ``"doste"`` needs
+        CobivecoX and is left out where the package computes plain Cobiveco: that result then
+        lacks Doste's solutions.
 
     Returns
     -------
@@ -226,6 +221,30 @@ def compute_coordinates(
         For a method not in :data:`METHODS`, ``"cobiveco"`` on an LV-only mesh (no
         ``RV_ENDO``), or an error of the package (missing markers, a mesh it cannot handle).
     """
+    return _compute_coordinates(
+        mesh,
+        ffun,
+        cfun,
+        markers,
+        methods,
+        options,
+        fiber_methods,
+        _geometry_domain(mesh, ffun, cfun, markers),
+    )
+
+
+def _compute_coordinates(
+    mesh: dolfinx.mesh.Mesh,
+    ffun: dolfinx.mesh.MeshTags,
+    cfun: dolfinx.mesh.MeshTags | None,
+    markers: dict[str, tuple[int, int]],
+    methods: Sequence[str],
+    options: dict[str, dict] | None,
+    fiber_methods: Sequence[str],
+    domain: tuple[dolfinx.mesh.Mesh, dolfinx.mesh.MeshTags, npt.NDArray[np.int32] | None],
+) -> tuple[dict[str, dict[str, dolfinx.fem.Function]], dict[str, Any]]:
+    """:func:`compute_coordinates` on `domain`, from :func:`_geometry_domain`, so that the
+    fibers can be computed on the same mesh object (`cardiac_geometries.mesh`)."""
     methods = check_methods(methods)
     options = dict(options or {})
     unknown = sorted(set(options) - set(METHODS))
@@ -241,8 +260,6 @@ def compute_coordinates(
         if rv_endo not in cobiveco_options.get("markers", package_markers):
             raise ValueError("Cobiveco needs a biventricular mesh; use 'uvc'")
 
-    if domain is None:
-        domain = geometry_domain(mesh, ffun, cfun, markers)
     domain_mesh, domain_ffun, parent_cells = domain
 
     fields: dict[str, dict[str, dolfinx.fem.Function]] = {}

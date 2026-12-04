@@ -18,7 +18,13 @@ import numpy as np
 from structlog import get_logger
 
 from . import utils
-from .coordinates import FIBER_LAPLACE, check_methods, compute_coordinates, geometry_domain
+from .coordinates import (
+    _FIBER_LAPLACE,
+    _compute_coordinates,
+    _geometry_domain,
+    check_methods,
+    compute_coordinates,
+)
 from .geometry import DEFAULT_IO_BACKEND, Geometry, geometry_path, save_geometry
 from .input_tables import DATA_FIELD_KEYS, check_field_keys
 from .metadata import UNITS
@@ -196,8 +202,8 @@ def _ldrb_fibers_and_coordinates(
 
     No Laplace problem is solved twice: with ``"cobiveco"`` in `methods`, the Cobiveco
     computation also solves the fiber method's Laplace problems (``fiber_methods``, see
-    :data:`~cardiac_geometries.coordinates.FIBER_LAPLACE`), on the same mesh object as the fibers
-    (the ``Wall`` submesh of a closed geometry, :func:`geometry_domain`), and the fibers take
+    :data:`~cardiac_geometries.coordinates._FIBER_LAPLACE`), on the same mesh object as the
+    fibers (the ``Wall`` submesh of a closed geometry, `_geometry_domain`), and the fibers take
     them from its result. Where the result lacks them (Doste needs CobivecoX, which plain
     Cobiveco is not), the fibers solve their own.
     """
@@ -205,26 +211,19 @@ def _ldrb_fibers_and_coordinates(
     fields: dict[str, dict[str, dolfinx.fem.Function]] = {}
     results: dict[str, typing.Any] = {}
     domain = None
-    laplace = FIBER_LAPLACE.get(fiber_method)  # None: ldrb_fibers raises the error
+    laplace = _FIBER_LAPLACE.get(fiber_method)  # None: _ldrb_fibers raises the error
     if methods:
         if ffun is None:
             raise ValueError("Coordinates need the facet tags of the mesh")
         fiber_methods: tuple[str, ...] = ()
         if create_fibers and "cobiveco" in methods and laplace is not None:
             fiber_methods = (laplace,)
-        domain = geometry_domain(mesh, ffun, cfun, markers)
-        fields, results = compute_coordinates(
-            mesh,
-            ffun,
-            cfun,
-            markers,
-            methods,
-            options,
-            fiber_methods=fiber_methods,
-            domain=domain,
+        domain = _geometry_domain(mesh, ffun, cfun, markers)
+        fields, results = _compute_coordinates(
+            mesh, ffun, cfun, markers, methods, options, fiber_methods, domain
         )
     if create_fibers:
-        from .fibers import ldrb_fibers
+        from .fibers import _ldrb_fibers
 
         coordinates = results.get("cobiveco")
         if coordinates is not None and not any(
@@ -232,14 +231,15 @@ def _ldrb_fibers_and_coordinates(
         ):
             coordinates = None
         with dolfinx.common.Timer(TIMER_FIBERS):
-            _, microstructure = ldrb_fibers(
-                mesh=mesh,
-                ffun=ffun,
-                cfun=cfun,
-                markers=markers,
-                fiber_method=fiber_method,
-                coordinates=coordinates,
-                domain=domain if coordinates is not None else None,
+            _, microstructure = _ldrb_fibers(
+                mesh,
+                ffun,
+                markers,
+                cfun,
+                fiber_kwargs.pop("clipped", False),
+                fiber_method,
+                coordinates,
+                domain if coordinates is not None else None,
                 **fiber_kwargs,
             )
         fibers = microstructure._asdict()

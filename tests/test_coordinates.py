@@ -553,3 +553,36 @@ def test_biv_ellipsoid_fibers_reuse_laplace(tmp_path_factory, monkeypatch):
             _vector_by_position(getattr(geo, f)), _vector_by_position(getattr(plain, f))
         )
         assert diff <= 1e-12, (f, diff)
+
+
+@needs_ukb
+@pytest.mark.parametrize("fiber_method", ["ldrb", "doste"])
+def test_ukb_cobiveco_uvc_and_fibers(fiber_method, tmp_path_factory, monkeypatch):
+    """Spec §6: ``ukb(..., coordinates=("cobiveco", "uvc"), create_fibers=True)`` saves and loads
+    both results and the fibers, and solves each fiber Laplace problem once (in the Cobiveco
+    computation; UVC solves none of them). 3 mm: the package's BiV UVC needs it."""
+    calls = {name: _count_calls(monkeypatch, name) for name in FIBER_LAPLACIANS.values()}
+    outdir = _outdir(tmp_path_factory, f"ukb_biv_all_{fiber_method}")
+    geo = _ukb(
+        outdir,
+        "biv",
+        UKB_CHAR_LENGTH["biv"],
+        coordinates=("cobiveco", "uvc"),
+        create_fibers=True,
+        fiber_method=fiber_method,
+    )
+    used = FIBER_LAPLACIANS[fiber_method]
+    assert calls == {name: ["package"] if name == used else [] for name in calls}
+
+    loaded = Geometry.from_file(COMM, geometry_path(outdir))
+    assert list(loaded.coordinates) == ["cobiveco", "uvc"]
+    for method in ("cobiveco", "uvc"):
+        assert set(loaded.coordinates[method]) == set(geo.coordinates[method])
+        for name, f in geo.coordinates[method].items():
+            diff = _max_diff(_by_position(loaded.coordinates[method][name]), _by_position(f))
+            assert diff <= 1e-12, (method, name, diff)
+    for f in ("f0", "s0", "n0"):
+        diff = _max_diff(
+            _vector_by_position(getattr(loaded, f)), _vector_by_position(getattr(geo, f))
+        )
+        assert diff <= 1e-12, (f, diff)
