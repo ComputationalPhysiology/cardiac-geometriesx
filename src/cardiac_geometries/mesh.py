@@ -18,7 +18,7 @@ import numpy as np
 from structlog import get_logger
 
 from . import utils
-from .coordinates import check_methods, compute_coordinates
+from .coordinates import FIBER_LAPLACE, check_methods, compute_coordinates, geometry_domain
 from .geometry import DEFAULT_IO_BACKEND, Geometry, geometry_path, save_geometry
 from .input_tables import DATA_FIELD_KEYS, check_field_keys
 from .metadata import UNITS
@@ -178,6 +178,72 @@ def _coordinates(
     if ffun is None:
         raise ValueError("Coordinates need the facet tags of the mesh")
     return compute_coordinates(mesh, ffun, cfun, markers, methods, options)[0]
+
+
+def _ldrb_fibers_and_coordinates(
+    mesh: dolfinx.mesh.Mesh,
+    ffun: dolfinx.mesh.MeshTags | None,
+    cfun: dolfinx.mesh.MeshTags | None,
+    markers: dict[str, tuple[int, int]],
+    methods: typing.Sequence[str],
+    options: dict[str, dict] | None,
+    create_fibers: bool,
+    fiber_method: str,
+    **fiber_kwargs,
+) -> tuple[dict[str, dolfinx.fem.Function], dict[str, dict[str, dolfinx.fem.Function]]]:
+    """The rule-based fibers of fenicsx-ldrb (:func:`~cardiac_geometries.fibers.ldrb_fibers`,
+    if `create_fibers`) and the fields of the coordinate `methods` (:func:`compute_coordinates`).
+
+    No Laplace problem is solved twice: with ``"cobiveco"`` in `methods`, the Cobiveco
+    computation also solves the fiber method's Laplace problems (``fiber_methods``, see
+    :data:`~cardiac_geometries.coordinates.FIBER_LAPLACE`), on the same mesh object as the fibers
+    (the ``Wall`` submesh of a closed geometry, :func:`geometry_domain`), and the fibers take
+    them from its result. Where the result lacks them (Doste needs CobivecoX, which plain
+    Cobiveco is not), the fibers solve their own.
+    """
+    fibers: dict[str, dolfinx.fem.Function] = {}
+    fields: dict[str, dict[str, dolfinx.fem.Function]] = {}
+    results: dict[str, typing.Any] = {}
+    domain = None
+    laplace = FIBER_LAPLACE.get(fiber_method)  # None: ldrb_fibers raises the error
+    if methods:
+        if ffun is None:
+            raise ValueError("Coordinates need the facet tags of the mesh")
+        fiber_methods: tuple[str, ...] = ()
+        if create_fibers and "cobiveco" in methods and laplace is not None:
+            fiber_methods = (laplace,)
+        domain = geometry_domain(mesh, ffun, cfun, markers)
+        fields, results = compute_coordinates(
+            mesh,
+            ffun,
+            cfun,
+            markers,
+            methods,
+            options,
+            fiber_methods=fiber_methods,
+            domain=domain,
+        )
+    if create_fibers:
+        from .fibers import ldrb_fibers
+
+        coordinates = results.get("cobiveco")
+        if coordinates is not None and not any(
+            k.startswith(f"{laplace}/") for k in coordinates.laplace
+        ):
+            coordinates = None
+        with dolfinx.common.Timer(TIMER_FIBERS):
+            _, microstructure = ldrb_fibers(
+                mesh=mesh,
+                ffun=ffun,
+                cfun=cfun,
+                markers=markers,
+                fiber_method=fiber_method,
+                coordinates=coordinates,
+                domain=domain if coordinates is not None else None,
+                **fiber_kwargs,
+            )
+        fibers = microstructure._asdict()
+    return fibers, fields
 
 
 def _check_unit(unit: str | None) -> None:
@@ -530,34 +596,21 @@ def ukb(
                 gmsh_geometry, outdir, case, rv_regions, rv_septum_fraction
             )
 
-    fibers = {}
-    system = None
-    if create_fibers:
-        from .fibers import ldrb_fibers
-
-        angles = {"alpha_endo_lv": fiber_angle_endo, "alpha_epi_lv": fiber_angle_epi}
-        if fiber_method == "ldrb":
-            angles |= {"beta_endo_lv": 0, "beta_epi_lv": 0}
-        with dolfinx.common.Timer(TIMER_FIBERS):
-            system, microstructure = ldrb_fibers(
-                mesh=gmsh_geometry.mesh,
-                ffun=gmsh_geometry.ffun,
-                cfun=gmsh_geometry.cfun,
-                markers=gmsh_geometry.markers,
-                clipped=clipped,
-                fiber_method=fiber_method,
-                fiber_space=fiber_space,
-                **angles,
-            )
-        fibers = microstructure._asdict()
-
-    coordinate_fields = _coordinates(
+    angles = {"alpha_endo_lv": fiber_angle_endo, "alpha_epi_lv": fiber_angle_epi}
+    if fiber_method == "ldrb":
+        angles |= {"beta_endo_lv": 0, "beta_epi_lv": 0}
+    fibers, coordinate_fields = _ldrb_fibers_and_coordinates(
         gmsh_geometry.mesh,
         gmsh_geometry.ffun,
         gmsh_geometry.cfun,
         gmsh_geometry.markers,
         coordinates,
         coordinates_options,
+        create_fibers=create_fibers,
+        fiber_method=fiber_method,
+        clipped=clipped,
+        fiber_space=fiber_space,
+        **angles,
     )
 
     with dolfinx.common.Timer(TIMER_SAVE):
@@ -753,39 +806,20 @@ def biv_ellipsoid(
         with open(outdir / "markers.json", "w") as f:
             json.dump(geometry.markers, f, default=utils.json_serial)
     comm.barrier()
-    fibers = {}
-    if create_fibers:
-        try:
-            import ldrb
-        except ImportError:
-            msg = (
-                "To create fibers you need to install the ldrb package "
-                "which you can install with pip install fenicsx-ldrb"
-            )
-            raise ImportError(msg)
-
-        ldrb_markers = transform_markers(geometry.markers)
-
-        system = ldrb.dolfinx_ldrb(
-            mesh=geometry.mesh,
-            ffun=geometry.ffun,
-            markers=ldrb_markers,
-            alpha_endo_lv=fiber_angle_endo,
-            alpha_epi_lv=fiber_angle_epi,
-            beta_endo_lv=0,
-            beta_epi_lv=0,
-            fiber_space=fiber_space,
-        )
-
-        fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
-
-    coordinate_fields = _coordinates(
+    fibers, coordinate_fields = _ldrb_fibers_and_coordinates(
         geometry.mesh,
         geometry.ffun,
         geometry.cfun,
         geometry.markers,
         coordinates,
         coordinates_options,
+        create_fibers=create_fibers,
+        fiber_method="ldrb",
+        alpha_endo_lv=fiber_angle_endo,
+        alpha_epi_lv=fiber_angle_epi,
+        beta_endo_lv=0,
+        beta_epi_lv=0,
+        fiber_space=fiber_space,
     )
 
     save_geometry(
@@ -2737,31 +2771,29 @@ def from_volume(
         (outdir / "markers.json").write_text(json.dumps(markers, default=utils.json_serial))
         (outdir / "info.json").write_text(json.dumps(info, default=utils.json_serial))
 
+    if create_fibers and fiber_method == "doste":
+        doste_markers(markers)  # a clear error without the valves
+    angles: dict[str, typing.Any] = {
+        "alpha_endo_lv": fiber_angle_endo,
+        "alpha_epi_lv": fiber_angle_epi,
+    }
+    if fiber_method == "ldrb":
+        angles |= {"beta_endo_lv": 0, "beta_epi_lv": 0}
+    created, coordinate_fields = _ldrb_fibers_and_coordinates(
+        mesh,
+        ffun,
+        cfun,
+        markers,
+        coordinates,
+        coordinates_options,
+        create_fibers=create_fibers,
+        fiber_method=fiber_method,
+        fiber_space=fiber_space,
+        petsc_options=petsc_options,
+        **angles,
+    )
     if create_fibers:
-        from .fibers import ldrb_fibers
-
-        if fiber_method == "doste":
-            doste_markers(markers)  # a clear error without the valves
-        angles: dict[str, typing.Any] = {
-            "alpha_endo_lv": fiber_angle_endo,
-            "alpha_epi_lv": fiber_angle_epi,
-        }
-        if fiber_method == "ldrb":
-            angles |= {"beta_endo_lv": 0, "beta_epi_lv": 0}
-        with dolfinx.common.Timer(TIMER_FIBERS):
-            _, microstructure = ldrb_fibers(
-                mesh=mesh,
-                ffun=ffun,
-                cfun=cfun,
-                markers=markers,
-                fiber_method=fiber_method,
-                fiber_space=fiber_space,
-                petsc_options=petsc_options,
-                **angles,
-            )
-        microstructure_fibers = microstructure._asdict()
-
-    coordinate_fields = _coordinates(mesh, ffun, cfun, markers, coordinates, coordinates_options)
+        microstructure_fibers = created
 
     with dolfinx.common.Timer(TIMER_SAVE):
         save_geometry(

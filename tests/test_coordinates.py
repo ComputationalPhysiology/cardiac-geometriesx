@@ -1,6 +1,7 @@
 """Coordinates from cardiac-coordinates on the generated meshes: ``coordinates=`` on the mesh
 functions, ``Geometry.coordinates`` and ``--coordinates``. Serial and on 2 ranks."""
 
+import logging
 import math
 import warnings
 from pathlib import Path
@@ -49,11 +50,11 @@ def _outdir(tmp_path_factory, name: str) -> Path:
 
 
 def _ukb(outdir: Path, geometry: str, char_length: float, **kwargs) -> Geometry:
+    kwargs.setdefault("create_fibers", False)
     return mesh.ukb(
         outdir,
         char_length_max=char_length,
         char_length_min=char_length,
-        create_fibers=False,
         geometry=geometry,
         **kwargs,
     )
@@ -407,3 +408,148 @@ def test_export_and_inspect_show_coordinates(tmp_path_factory):
     export(geo, outdir / "viz")
     volume = pyvista.read(outdir / "viz" / "volume.vtu")
     assert {f"uvc_{n}" for n in geo.coordinates["uvc"]} <= set(volume.point_data)
+
+
+#: The UKB mesh size for CobivecoX with fibers: the open BiV at 10 mm fails in the package (its
+#: valve bridges, "the band does not cut the mesh"), 8 mm runs.
+REUSE_CHAR_LENGTH = {"biv": 8.0, "biv-closed": 10.0}
+
+#: The fiber method of `ukb` and the function of `cardiac_coordinates.fiber_laplace` that solves
+#: its Laplace problems.
+FIBER_LAPLACIANS = {"ldrb": "bayer_laplacians", "doste": "doste_laplacians"}
+
+
+def _count_calls(monkeypatch, name: str) -> list:
+    """Record the calls of `cardiac_coordinates.fiber_laplace.<name>` by caller: ``"package"``
+    from the Cobiveco computation (`cardiac_coordinates.compute`), ``"ldrb"`` from fenicsx-ldrb.
+    Both look it up on that module when they call it (the package with a function-level import
+    of ``.fiber_laplace``, fenicsx-ldrb as ``fiber_laplace.<name>``), so one patch sees both."""
+    import inspect
+
+    from cardiac_coordinates import fiber_laplace
+
+    original = getattr(fiber_laplace, name)
+    calls: list = []
+
+    def spy(*args, **kwargs):
+        modules = [frame.frame.f_globals.get("__name__", "") for frame in inspect.stack()[1:]]
+        caller = next(m for m in modules if m.startswith(("cardiac_coordinates.", "ldrb.")))
+        calls.append("package" if caller.startswith("cardiac_coordinates.") else "ldrb")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(fiber_laplace, name, spy)
+    return calls
+
+
+def _vector_by_position(f: dolfinx.fem.Function) -> np.ndarray:
+    """:func:`_by_position` for each component of the P1 vector function `f`."""
+    V = f.function_space
+    n, bs = V.dofmap.index_map.size_local, V.dofmap.index_map_bs
+    x = V.tabulate_dof_coordinates()[:n]
+    rows = np.hstack([np.round(x, 9), f.x.array[: n * bs].reshape(n, bs)])
+    rows = np.vstack(COMM.allgather(rows))
+    return rows[np.lexsort(rows[:, 2::-1].T)][:, 3:]
+
+
+@needs_ukb
+@pytest.mark.parametrize("geometry", ["biv", "biv-closed"])
+@pytest.mark.parametrize("fiber_method", ["ldrb", "doste"])
+def test_fibers_reuse_laplace(fiber_method, geometry, tmp_path_factory, monkeypatch, caplog):
+    outdir = _outdir(tmp_path_factory, f"ukb_{geometry}_{fiber_method}_reuse")
+    kwargs = dict(create_fibers=True, fiber_method=fiber_method)
+
+    calls = _count_calls(monkeypatch, FIBER_LAPLACIANS[fiber_method])
+    h = REUSE_CHAR_LENGTH[geometry]
+    plain = _ukb(outdir, geometry, h, **kwargs)
+    # The spy sees fenicsx-ldrb's own solve
+    assert calls == ["ldrb"]
+
+    calls.clear()
+    with caplog.at_level("WARNING"):
+        geo = _ukb(outdir, geometry, h, coordinates=("cobiveco",), reuse_mesh=True, **kwargs)
+    # One solve, in the Cobiveco computation; the fibers take it from there without a warning
+    assert calls == ["package"]
+    assert not [r for r in caplog.records if "ignored" in r.getMessage()]
+    assert list(geo.coordinates) == ["cobiveco"]
+
+    if not INDEPENDENT_SOLVE:
+        # Two independent PETSc solves on more than one rank differ by more than round-off
+        return
+    for f in ("f0", "s0", "n0"):
+        diff = _max_diff(
+            _vector_by_position(getattr(geo, f)), _vector_by_position(getattr(plain, f))
+        )
+        assert diff <= 1e-12, (f, diff)
+
+
+@needs_ukb
+def test_doste_without_cobivecox_falls_back(tmp_path_factory, monkeypatch, caplog):
+    """Doste needs CobivecoX (all four valves). Where the Cobiveco result lacks Doste's Laplace
+    solutions, the fibers solve their own, with no error and no warning. `ukb` cannot get there
+    by itself (``clipped=True``, plain Cobiveco, refuses Doste; plain Cobiveco on the UKB mesh
+    with outflow tracts fails in the package), so the package's ``compute`` is made to leave
+    them out; `test_doste_laplace_needs_cobivecox` checks the plain-Cobiveco case itself."""
+    compute = cardiac_coordinates.compute
+
+    def without_fiber_methods(*args, fiber_methods=(), **kwargs):
+        return compute(*args, **kwargs)
+
+    monkeypatch.setattr(cardiac_coordinates, "compute", without_fiber_methods)
+    calls = _count_calls(monkeypatch, "doste_laplacians")
+    with caplog.at_level("WARNING"), warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        geo = _ukb(
+            _outdir(tmp_path_factory, "ukb_biv_doste_fallback"),
+            "biv",
+            8.0,
+            create_fibers=True,
+            fiber_method="doste",
+            coordinates=("cobiveco",),
+        )
+    assert calls == ["ldrb"]
+    # No warning from the fibers or the geometry (the package's Cobiveco may warn about its own
+    # optimisation on this coarse mesh)
+    ours = ("ldrb", "cardiac_geometries")
+    assert not [w for w in caught if any(f"/{p}/" in w.filename for p in ours)]
+    assert not [
+        r for r in caplog.records if r.levelno >= logging.WARNING and r.name.startswith(ours)
+    ]
+    assert geo.f0 is not None
+    assert list(geo.coordinates) == ["cobiveco"]
+
+
+@needs_ukb
+def test_doste_laplace_needs_cobivecox(tmp_path_factory):
+    """`compute_coordinates` asks the package for Doste's Laplace solutions only where it
+    computes CobivecoX: on plain Cobiveco (the clipped UKB mesh) the result has the Bayer
+    solutions and no Doste ones, and no error."""
+    geo = _ukb(_outdir(tmp_path_factory, "ukb_biv_clipped"), "biv", 10.0, clipped=True)
+    _, raw = compute_coordinates(
+        geo.mesh, geo.ffun, geo.cfun, geo.markers, ("cobiveco",), fiber_methods=("bayer", "doste")
+    )
+    result = raw["cobiveco"]
+    assert result.variant == "cobiveco"
+    assert "bayer/lv" in result.laplace
+    assert not [k for k in result.laplace if k.startswith("doste/")]
+
+
+def test_biv_ellipsoid_fibers_reuse_laplace(tmp_path_factory, monkeypatch):
+    """`biv_ellipsoid` (plain Cobiveco on a flat base) takes Bayer's Laplace solutions from the
+    coordinates too, and gives the fibers it gives without them (serially, to 1e-12)."""
+    calls = _count_calls(monkeypatch, "bayer_laplacians")
+    plain = mesh.biv_ellipsoid(_outdir(tmp_path_factory, "biv_fibers"), create_fibers=True)
+    assert calls == ["ldrb"]
+    calls.clear()
+    geo = mesh.biv_ellipsoid(
+        _outdir(tmp_path_factory, "biv_fibers_reuse"),
+        create_fibers=True,
+        coordinates=("cobiveco",),
+    )
+    assert calls == ["package"]
+    if not INDEPENDENT_SOLVE:
+        return
+    for f in ("f0", "s0", "n0"):
+        diff = _max_diff(
+            _vector_by_position(getattr(geo, f)), _vector_by_position(getattr(plain, f))
+        )
+        assert diff <= 1e-12, (f, diff)

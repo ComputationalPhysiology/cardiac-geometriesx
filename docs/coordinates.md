@@ -109,6 +109,20 @@ u = transfer_to_parent(u_wall, V, parent_cells)  # V on geo.mesh, the same eleme
 `cardiac_geometries.coordinates.compute_coordinates` returns, besides the full-mesh fields,
 the package's result objects, which on a closed geometry are on such a wall submesh.
 
+## With fibres
+
+The rule-based fibres (fenicsx-ldrb's methods of Bayer et al. and Doste et al.) and Cobiveco
+solve some of the same Laplace problems, so with `create_fibers=True` and `"cobiveco"` requested
+(`ukb`, `biv_ellipsoid`, `from_volume`) they are solved once: the Cobiveco computation also
+solves the fibre method's problems (`fiber_methods=("bayer",)` for `fiber_method="ldrb"`,
+`("doste",)` for `"doste"`), on the same mesh as the fibres (the wall of a closed geometry), and
+the fibres take them from its result. The fibres equal those you get without coordinates, up to
+the solver's round-off. Doste's
+problems need CobivecoX (the four valve planes); where the package computes plain Cobiveco, the
+fibres solve their own, without an error or a warning. Options given to Cobiveco in
+`coordinates_options` (other markers, `petsc_options`) then apply to the fibres' Laplace
+problems too, and `from_volume`'s `petsc_options` do not (fenicsx-ldrb warns). UVC and the analytic fibres of `lv_ellipsoid` keep their own solves.
+
 ## In the geometry file
 
 Each field is saved as a field of the file named `<method>_<field>` (`uvc_z`,

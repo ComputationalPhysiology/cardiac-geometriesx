@@ -32,6 +32,8 @@ def ldrb_fibers(
     cfun: dolfinx.mesh.MeshTags | None = None,
     clipped: bool = False,
     fiber_method: str = "ldrb",
+    coordinates=None,
+    domain: tuple | None = None,
     **kwargs,
 ):
     """Create fibers with a Laplace-Dirichlet rule-based method from fenicsx-ldrb.
@@ -44,6 +46,17 @@ def ldrb_fibers(
     For geometries where the cavities are meshed as well (marked with
     ``*_CAVITY``, e.g. the closed UKB geometries), the fibers are computed on
     the wall (marked ``Wall``) only, and are zero in the cavities.
+
+    `coordinates` is a :class:`cardiac_coordinates.Coordinates` whose Laplace
+    solutions the fibers use instead of solving their own (the ``coordinates``
+    argument of `ldrb.dolfinx_ldrb` and `ldrb.dolfinx_doste`): computed with
+    ``fiber_methods=("bayer",)`` for "ldrb" and ``("doste",)`` for "doste"
+    (:data:`cardiac_geometries.coordinates.FIBER_LAPLACE`), on the mesh the
+    fibers are computed on. `domain` is that mesh, its facet tags and the parent
+    cells of a submesh (None for `mesh` itself), from
+    :func:`cardiac_geometries.coordinates.geometry_domain`; by default it is made
+    here, which for a closed geometry is a new submesh, so give the domain the
+    coordinates were computed on.
 
     Returns
     -------
@@ -62,11 +75,15 @@ def ldrb_fibers(
 
     from ..mesh import doste_markers, transform_markers
 
+    # Only with coordinates, so fenicsx-ldrb's call stays the same without them
+    reuse = {} if coordinates is None else {"coordinates": coordinates}
     if fiber_method == "ldrb":
         method_markers = transform_markers(markers, clipped=clipped)
 
         def compute(mesh, ffun):
-            return ldrb.dolfinx_ldrb(mesh=mesh, ffun=ffun, markers=method_markers, **kwargs)
+            return ldrb.dolfinx_ldrb(
+                mesh=mesh, ffun=ffun, markers=method_markers, **reuse, **kwargs
+            )
 
     elif fiber_method == "doste":
         method_markers = doste_markers(markers)
@@ -79,18 +96,28 @@ def ldrb_fibers(
                 doste_kwargs[name] = value
 
         def compute(mesh, ffun):
-            return ldrb.dolfinx_doste(mesh=mesh, ffun=ffun, markers=method_markers, **doste_kwargs)
+            return ldrb.dolfinx_doste(
+                mesh=mesh,
+                ffun=ffun,
+                markers=method_markers,
+                **reuse,
+                **doste_kwargs,
+            )
 
     else:
         raise ValueError(f"Unknown fiber method {fiber_method!r}, expected 'ldrb' or 'doste'")
 
-    has_cavities = any(name.endswith("_CAVITY") for name in markers)
-    if not has_cavities or cfun is None or ffun is None:
-        system = compute(mesh, ffun)
+    if domain is None:
+        has_cavities = any(name.endswith("_CAVITY") for name in markers)
+        if not has_cavities or cfun is None or ffun is None:
+            domain = (mesh, ffun, None)
+        else:
+            domain = extract_submesh(mesh, cfun, ffun, [markers["Wall"][0]])
+    wall, wall_ffun, parent_cells = domain
+    system = compute(wall, wall_ffun)
+    if parent_cells is None:
         return system, Microstructure(f0=system.f0, s0=system.s0, n0=system.n0)
 
-    wall, wall_ffun, parent_cells = extract_submesh(mesh, cfun, ffun, [markers["Wall"][0]])
-    system = compute(wall, wall_ffun)
     V = dolfinx.fem.functionspace(mesh, system.f0.function_space.ufl_element())
     return system, Microstructure(
         f0=transfer_to_parent(system.f0, V, parent_cells),

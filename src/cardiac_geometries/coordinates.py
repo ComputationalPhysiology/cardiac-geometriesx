@@ -16,6 +16,8 @@ from collections.abc import Sequence
 from typing import Any
 
 import dolfinx
+import numpy as np
+import numpy.typing as npt
 
 from .standard import OLD_FACET_NAMES
 from .utils import extract_submesh, transfer_to_parent
@@ -24,6 +26,10 @@ logger = logging.getLogger(__name__)
 
 #: The coordinate methods, in the order of the documentation.
 METHODS: tuple[str, ...] = ("cobiveco", "uvc")
+
+#: The name in cardiac-coordinates (``fiber_methods`` of :func:`cardiac_coordinates.compute`)
+#: of the Laplace solutions of each fiber method of fenicsx-ldrb.
+FIBER_LAPLACE: dict[str, str] = {"ldrb": "bayer", "doste": "doste"}
 
 #: What each coordinate field is, for the ``description`` of the saved field; the package's
 #: documentation (``cardiac_coordinates.Coordinates`` and ``cardiac_coordinates.uvc.UVC``) has
@@ -98,6 +104,53 @@ def is_closed(markers: dict[str, tuple[int, int]]) -> bool:
     return any(name.endswith("_CAVITY") for name in markers)
 
 
+def geometry_domain(
+    mesh: dolfinx.mesh.Mesh,
+    ffun: dolfinx.mesh.MeshTags,
+    cfun: dolfinx.mesh.MeshTags | None,
+    markers: dict[str, tuple[int, int]],
+) -> tuple[dolfinx.mesh.Mesh, dolfinx.mesh.MeshTags, npt.NDArray[np.int32] | None]:
+    """The mesh the coordinates and the rule-based fibers of a geometry are computed on.
+    Collective.
+
+    On a closed geometry (:func:`is_closed`) the ``Wall`` submesh
+    (:func:`cardiac_geometries.utils.extract_submesh`): its mesh, facet tags and the parent cell
+    of each of its cells. Otherwise `mesh` and `ffun` themselves, and None. Passing the same
+    domain to :func:`compute_coordinates` and :func:`cardiac_geometries.fibers.ldrb_fibers`
+    lets the fibers take their Laplace solutions from the coordinates (the same mesh object).
+
+    Raises
+    ------
+    ValueError
+        For a closed geometry without cell tags or a ``Wall`` marker.
+    """
+    if not is_closed(markers):
+        return mesh, ffun, None
+    if cfun is None or "Wall" not in markers:
+        raise ValueError(
+            "A closed geometry (with *_CAVITY markers) needs the cell tags and a 'Wall' marker"
+        )
+    return extract_submesh(mesh, cfun, ffun, [markers["Wall"][0]])
+
+
+def _cobiveco_fiber_methods(
+    markers: dict[str, tuple[int, int]], options: dict[str, Any], fiber_methods: Sequence[str]
+) -> tuple[str, ...]:
+    """`fiber_methods` without ``"doste"`` where the package computes plain Cobiveco: Doste's
+    Laplace solutions need CobivecoX (all four valves), and the package refuses them
+    otherwise. The variant is the package's own choice (:func:`cardiac_coordinates.markers.
+    detect_variant`, from the markers, ``names`` and ``variant`` of the options)."""
+    from cardiac_coordinates.markers import boundaries_from_markers, detect_variant
+
+    fiber_methods = tuple(fiber_methods)
+    if "doste" not in fiber_methods:
+        return fiber_methods
+    boundaries = boundaries_from_markers(markers, options.get("names"))
+    if detect_variant(boundaries, options.get("variant")) == "cobivecox":
+        return fiber_methods
+    return tuple(m for m in fiber_methods if m != "doste")
+
+
 def _compute_method(
     method: str,
     mesh: dolfinx.mesh.Mesh,
@@ -111,8 +164,9 @@ def _compute_method(
     options = dict(options)
     markers = options.pop("markers", markers)
     if method == "cobiveco":
+        fiber_methods = _cobiveco_fiber_methods(markers, options, fiber_methods)
         return cardiac_coordinates.compute(
-            mesh, ffun, markers, fiber_methods=tuple(fiber_methods), **options
+            mesh, ffun, markers, fiber_methods=fiber_methods, **options
         )
     return cardiac_coordinates.uvc.compute(mesh, ffun, markers, **options)
 
@@ -125,6 +179,8 @@ def compute_coordinates(
     methods: Sequence[str],
     options: dict[str, dict] | None = None,
     fiber_methods: Sequence[str] = (),
+    domain: tuple[dolfinx.mesh.Mesh, dolfinx.mesh.MeshTags, npt.NDArray[np.int32] | None]
+    | None = None,
 ) -> tuple[dict[str, dict[str, dolfinx.fem.Function]], dict[str, Any]]:
     """Compute the coordinates `methods` of a geometry with cardiac-coordinates. Collective.
 
@@ -144,7 +200,12 @@ def compute_coordinates(
         given to that method (in the package's names).
     fiber_methods
         Passed to the Cobiveco computation, whose result then holds the Laplace solutions of
-        these fiber methods (``"bayer"``, ``"doste"``); not used by UVC.
+        these fiber methods (``"bayer"``, ``"doste"``; see :data:`FIBER_LAPLACE`); not used by
+        UVC. ``"doste"`` needs CobivecoX and is left out where the package computes plain
+        Cobiveco: that result then lacks Doste's solutions.
+    domain
+        The mesh to compute on, from :func:`geometry_domain`; by default made here. Give it to
+        compute the fibers on the same mesh object.
 
     Returns
     -------
@@ -180,22 +241,16 @@ def compute_coordinates(
         if rv_endo not in cobiveco_options.get("markers", package_markers):
             raise ValueError("Cobiveco needs a biventricular mesh; use 'uvc'")
 
-    closed = is_closed(markers)
-    if closed:
-        if cfun is None or "Wall" not in markers:
-            raise ValueError(
-                "A closed geometry (with *_CAVITY markers) needs the cell tags and a 'Wall' marker"
-            )
-        domain, domain_ffun, parent_cells = extract_submesh(mesh, cfun, ffun, [markers["Wall"][0]])
-    else:
-        domain, domain_ffun = mesh, ffun
+    if domain is None:
+        domain = geometry_domain(mesh, ffun, cfun, markers)
+    domain_mesh, domain_ffun, parent_cells = domain
 
     fields: dict[str, dict[str, dolfinx.fem.Function]] = {}
     results: dict[str, Any] = {}
     for method in methods:
         result = _compute_method(
             method,
-            domain,
+            domain_mesh,
             domain_ffun,
             package_markers,
             options.get(method, {}),
@@ -204,7 +259,7 @@ def compute_coordinates(
         results[method] = result
         fields[method] = {}
         for name, f in result.fields().items():
-            if closed:
+            if parent_cells is not None:
                 V = dolfinx.fem.functionspace(mesh, f.function_space.ufl_element())
                 u = transfer_to_parent(f, V, parent_cells)
             else:
