@@ -1,6 +1,7 @@
 import tempfile
 import typing
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from enum import IntEnum
 from functools import lru_cache
 from pathlib import Path
@@ -347,6 +348,17 @@ def transfer_to_parent(
     return u
 
 
+@contextmanager
+def _named(obj, name: str):
+    """`obj` (a mesh or tags) under `name` for the duration, then under its own name again."""
+    own = obj.name
+    obj.name = name
+    try:
+        yield obj
+    finally:
+        obj.name = own
+
+
 def save_mesh_to_xdmf(
     comm: MPI.Comm,
     fname: Path,
@@ -356,6 +368,12 @@ def save_mesh_to_xdmf(
     et: dolfinx.mesh.MeshTags | None,
     vt: dolfinx.mesh.MeshTags | None,
 ):
+    """Write `mesh` and its tags to the XDMF file `fname`, as :func:`read_mesh` reads them.
+
+    The mesh is written as ``Mesh`` and the tags as ``Cell tags``, ``Facet tags``, ``Edge tags``
+    and ``Vertex tags``, whatever their own names, which are kept: tags made with dolfinx's
+    default name all share it, and would overwrite each other's data in the file.
+    """
     domain = mesh.ufl_domain()
     assert domain is not None
     if domain.ufl_coordinate_element().degree > 2:
@@ -363,36 +381,17 @@ def save_mesh_to_xdmf(
         logger.info(f"Skip saving {fname}: XDMF only supports meshes of order at most 2")
         return
     tdim = mesh.topology.dim
-    # Save tags to xdmf
-    with dolfinx.io.XDMFFile(comm, fname, "w") as xdmf:
+    names = {dim: name for _, name, dim in tag_dimensions(tdim)}
+    with dolfinx.io.XDMFFile(comm, fname, "w") as xdmf, _named(mesh, "Mesh"):
         xdmf.write_mesh(mesh)
-        if ct is not None:
-            xdmf.write_meshtags(
-                ct,
-                mesh.geometry,
-                geometry_xpath=f"/Xdmf/Domain/Grid[@Name='{mesh.name}']/Geometry",
-            )
-        if ft is not None:
-            mesh.topology.create_connectivity(ft.dim, tdim)
-            xdmf.write_meshtags(
-                ft,
-                mesh.geometry,
-                geometry_xpath=f"/Xdmf/Domain/Grid[@Name='{mesh.name}']/Geometry",
-            )
-        if et is not None:
-            mesh.topology.create_connectivity(et.dim, tdim)
-            xdmf.write_meshtags(
-                et,
-                mesh.geometry,
-                geometry_xpath=f"/Xdmf/Domain/Grid[@Name='{mesh.name}']/Geometry",
-            )
-        if vt is not None:
-            mesh.topology.create_connectivity(vt.dim, tdim)
-            xdmf.write_meshtags(
-                vt,
-                mesh.geometry,
-                geometry_xpath=f"/Xdmf/Domain/Grid[@Name='{mesh.name}']/Geometry",
-            )
+        for tags in (ct, ft, et, vt):
+            if tags is None:
+                continue
+            mesh.topology.create_connectivity(tags.dim, tdim)
+            with _named(tags, names[tags.dim]):
+                xdmf.write_meshtags(
+                    tags, mesh.geometry, geometry_xpath="/Xdmf/Domain/Grid[@Name='Mesh']/Geometry"
+                )
 
 
 def create_xdmf_pointcloud(filename: Path, us: typing.Sequence[dolfinx.fem.Function]) -> None:

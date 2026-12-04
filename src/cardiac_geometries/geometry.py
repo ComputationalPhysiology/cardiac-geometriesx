@@ -525,21 +525,9 @@ class Geometry:
         if outdir is not None:
             outdir = Path(outdir)
             outdir.mkdir(parents=True, exist_ok=True)
-            with dolfinx.io.XDMFFile(new_mesh.comm, outdir / "mesh.xdmf", "w") as xdmf:
-                xdmf.write_mesh(new_mesh)
-                if cfun is not None:
-                    xdmf.write_meshtags(
-                        cfun,
-                        new_mesh.geometry,
-                        geometry_xpath=f"/Xdmf/Domain/Grid[@Name='{new_mesh.name}']/Geometry",
-                    )
-                if ffun is not None:
-                    mesh.topology.create_connectivity(2, 3)
-                    xdmf.write_meshtags(
-                        ffun,
-                        new_mesh.geometry,
-                        geometry_xpath=f"/Xdmf/Domain/Grid[@Name='{new_mesh.name}']/Geometry",
-                    )
+            utils.save_mesh_to_xdmf(
+                new_mesh.comm, outdir / "mesh.xdmf", new_mesh, cfun, ffun, None, None
+            )
 
         if self.info is not None:
             info = self.info.copy()

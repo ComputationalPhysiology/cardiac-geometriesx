@@ -209,6 +209,40 @@ def test_save_folder_keeps_checkpoint_of_other_backend(tmp_path):
     assert cardiac_geometries.geometry.find_geometry_file(folder) == folder / "geometry.h5"
 
 
+def test_save_mesh_to_xdmf_writes_the_names_read_mesh_reads(tmp_path):
+    """Tags made with dolfinx's default name all share it, and the mesh is named "mesh": the
+    XDMF file still holds every set of tags, each under the name read_mesh looks for, and the
+    objects keep their own names."""
+    from cardiac_geometries import utils
+
+    comm = MPI.COMM_WORLD
+    mesh = dolfinx.mesh.create_unit_cube(comm, 2, 2, 2)
+    tdim = mesh.topology.dim
+    mesh.topology.create_connectivity(tdim - 1, tdim)
+    facets = dolfinx.mesh.exterior_facet_indices(mesh.topology)
+    ft = dolfinx.mesh.meshtags(mesh, tdim - 1, facets, np.full(len(facets), 40, dtype=np.int32))
+    num_cells = mesh.topology.index_map(tdim).size_local
+    cells = np.arange(num_cells, dtype=np.int32)
+    ct = dolfinx.mesh.meshtags(mesh, tdim, cells, np.ones(num_cells, dtype=np.int32))
+    assert ct.name == ft.name
+
+    path = comm.bcast(tmp_path, root=0) / "mesh.xdmf"
+    utils.save_mesh_to_xdmf(comm, path, mesh, ct, ft, None, None)
+    assert (mesh.name, ct.name, ft.name) == ("mesh", "mesh_tags", "mesh_tags")
+
+    new_mesh, tags = utils.read_mesh(comm, path)
+
+    def count(t, value):
+        n_owned = new_mesh.topology.index_map(t.dim).size_local
+        return comm.allreduce(int(np.sum(t.values[t.indices < n_owned] == value)), op=MPI.SUM)
+
+    assert count(tags["cfun"], 1) == mesh.topology.index_map(tdim).size_global
+    exterior = comm.allreduce(
+        int(np.sum(facets < mesh.topology.index_map(tdim - 1).size_local)), op=MPI.SUM
+    )
+    assert count(tags["ffun"], 40) == exterior
+
+
 def test_invalid_backend(tmp_path):
     with pytest.raises(ValueError, match="Unsupported io backend"):
         cardiac_geometries.geometry.geometry_path(tmp_path, "xdmf")
