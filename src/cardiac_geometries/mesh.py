@@ -209,7 +209,7 @@ def _reuse_error(outdir: Path, expected: dict, aha: bool) -> tuple[str, str] | N
 
 def _ukb_regions(gmsh_geometry, outdir: Path, case: str, rv_regions: bool, rv_septum_fraction):
     """The AHA (and RV) region cell tags of a UKB BiV mesh, and the markers with them."""
-    from .aha import biv_aha
+    from cardiac_coordinates.aha import biv_aha
 
     if gmsh_geometry.ffun is None:
         raise ValueError("AHA segments need the facet tags of the mesh")
@@ -221,7 +221,7 @@ def _ukb_regions(gmsh_geometry, outdir: Path, case: str, rv_regions: bool, rv_se
         )
     landmarks = json.loads(landmarks_file.read_text())
     if rv_regions:
-        from .aha import biv_regions
+        from cardiac_coordinates.aha import biv_regions
 
         assert rv_septum_fraction is not None
         cfun, aha_markers = biv_regions(
@@ -896,7 +896,7 @@ def lv_ellipsoid(
 
     kwargs: dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function | None] = {"cfun": geometry.cfun}
     if aha:
-        from .aha import lv_aha
+        from cardiac_coordinates.aha import lv_aha
 
         aha_func, markers = lv_aha(
             mesh=geometry.mesh,

@@ -1,15 +1,14 @@
 import json
 import shutil
+import warnings
 from pathlib import Path
 from typing import NamedTuple, Sequence
 
 import dolfinx
 import io4dolfinx
 import numpy as np
-import ufl
-from dolfinx.fem.petsc import LinearProblem
 
-from ..utils import element2array, json_serial, space_from_string
+from ..utils import element2array, json_serial
 
 
 class Microstructure(NamedTuple):
@@ -114,47 +113,13 @@ def laplace(
     epi_marker: int,
     function_space: str,
 ):
-    V = dolfinx.fem.functionspace(mesh, ("Lagrange", 1))
+    """Deprecated: use :func:`cardiac_coordinates.fiber_laplace.endo_epi_laplace`."""
+    from cardiac_coordinates.fiber_laplace import endo_epi_laplace
 
-    u = ufl.TrialFunction(V)
-    v = ufl.TestFunction(V)
-    a = ufl.dot(ufl.grad(u), ufl.grad(v)) * ufl.dx
-    L = v * dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(0.0)) * ufl.dx
-
-    fdim = mesh.topology.dim - 1
-    endo_facets = ffun.find(endo_marker)
-    endo_dofs = dolfinx.fem.locate_dofs_topological(V, fdim, endo_facets)
-    epi_facets = ffun.find(epi_marker)
-    epi_dofs = dolfinx.fem.locate_dofs_topological(V, fdim, epi_facets)
-    zero = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(0.0))
-    one = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(1.0))
-
-    endo_bc = dolfinx.fem.dirichletbc(zero, endo_dofs, V)
-    epi_bc = dolfinx.fem.dirichletbc(one, epi_dofs, V)
-
-    bcs = [endo_bc, epi_bc]
-
-    problem = LinearProblem(
-        a,
-        L,
-        bcs=bcs,
-        petsc_options=LAPLACE_PETSC_OPTIONS,
-        petsc_options_prefix="cardiac_geometriesx_laplace",
+    warnings.warn(
+        "cardiac_geometries.fibers.utils.laplace is deprecated and will be removed in the next "
+        "major release; use cardiac_coordinates.fiber_laplace.endo_epi_laplace",
+        DeprecationWarning,
+        stacklevel=2,
     )
-    uh = problem.solve()
-    assert isinstance(uh, dolfinx.fem.Function)
-    # An iterative solver meets the boundary values only to its tolerance
-    for bc in bcs:
-        bc.set(uh.x.array)
-
-    if function_space != "P_1":
-        W = space_from_string(function_space, mesh, dim=1)
-        t = dolfinx.fem.Function(W)
-        points = W.element.interpolation_points
-
-        expr = dolfinx.fem.Expression(uh, points)
-        t.interpolate(expr)
-    else:
-        t = uh
-
-    return t
+    return endo_epi_laplace(mesh, ffun, endo_marker, epi_marker, function_space)

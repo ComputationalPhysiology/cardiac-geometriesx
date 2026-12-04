@@ -2,6 +2,7 @@ from pathlib import Path
 
 import dolfinx
 import numpy as np
+from cardiac_coordinates.fiber_laplace import endo_epi_laplace
 
 from ..utils import space_from_string
 from . import utils
@@ -157,7 +158,7 @@ def create_microstructure(
     endo_marker = markers["Y0"][0]
     epi_marker = markers["Y1"][0]
 
-    t = utils.laplace(
+    t = endo_epi_laplace(
         mesh,
         ffun,
         endo_marker=endo_marker,
