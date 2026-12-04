@@ -59,6 +59,7 @@ schematically, the file stores the arrays of `cardiac_geometries.utils.element2a
 | `microstructure` | The element of each fibre field |
 | `additional_data` | Each other field or tag set: its type (`Function` or `MeshTags`) and element, and what the field is (`unit`, `values`, `description`, `recipe`) |
 | `info` | How the geometry was made. `cardiac_geometry_version` is the version that wrote the file |
+| `coordinates` | Optional: the ventricular coordinates in `additional_data`, as `{method: [field, ...]}`; each field is saved as `<method>_<field>`. `Geometry.from_file` reads them into `Geometry.coordinates` ([Coordinates](coordinates.md)) |
 
 ### Formats 0 and 1
 

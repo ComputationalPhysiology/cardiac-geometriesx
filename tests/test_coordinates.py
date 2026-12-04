@@ -1,0 +1,379 @@
+"""Coordinates from cardiac-coordinates on the generated meshes: ``coordinates=`` on the mesh
+functions, ``Geometry.coordinates`` and ``--coordinates``. Serial and on 2 ranks."""
+
+import math
+import warnings
+from pathlib import Path
+
+from mpi4py import MPI
+
+import dolfinx
+import numpy as np
+import pytest
+from click.testing import CliRunner
+from conftest import make_cube_geometry, write_format0
+
+from cardiac_geometries import cli, mesh
+from cardiac_geometries.coordinates import compute_coordinates, coordinate_markers
+from cardiac_geometries.geometry import Geometry, geometry_path
+from cardiac_geometries.metadata import read_metadata
+from cardiac_geometries.utils import extract_submesh
+
+cardiac_coordinates = pytest.importorskip("cardiac_coordinates")
+
+COMM = MPI.COMM_WORLD
+
+try:
+    import ukb.cli  # noqa: F401
+
+    HAS_UKB = True
+except ImportError:
+    HAS_UKB = False
+
+needs_ukb = pytest.mark.skipif(not HAS_UKB, reason="needs ukb-atlas")
+
+#: The package's BiV UVC fails on the UKB mean shape meshed at 4 to 10 mm (its rotational
+#: coordinate finds no usable junction curve there), so the BiV case is meshed at 3 mm, the
+#: coarsest size at which it runs; `test_biv_uvc_on_coarse_ukb` documents the 10 mm failure.
+UKB_CHAR_LENGTH = {"biv": 3.0, "lv": 10.0}
+UKB_METHODS = {"biv": ("cobiveco", "uvc"), "lv": ("uvc",)}
+#: How closely two calls of the package on the same mesh agree. Serially they are identical; on
+#: more than one rank its Cobiveco ``ab`` (and ``rt``) differ between calls by up to 1e-8 on
+#: the 3 mm UKB mesh (measured), so a second call cannot reproduce the first to 1e-12 there.
+PACKAGE_REPEAT_ATOL = 1e-12 if MPI.COMM_WORLD.size == 1 else 1e-6
+
+
+def _outdir(tmp_path_factory, name: str) -> Path:
+    return Path(COMM.bcast(str(tmp_path_factory.mktemp(name)) if COMM.rank == 0 else None, root=0))
+
+
+def _ukb(outdir: Path, geometry: str, char_length: float, **kwargs) -> Geometry:
+    return mesh.ukb(
+        outdir,
+        char_length_max=char_length,
+        char_length_min=char_length,
+        create_fibers=False,
+        geometry=geometry,
+        **kwargs,
+    )
+
+
+def _package_compute(method: str):
+    return {"cobiveco": cardiac_coordinates.compute, "uvc": cardiac_coordinates.uvc.compute}[method]
+
+
+def _by_position(f: dolfinx.fem.Function) -> np.ndarray:
+    """The values of the P1 function `f` at the owned vertices of every rank, ordered by the
+    vertex coordinates, so that two meshes of the same vertices, partitioned or numbered
+    differently, give the same array."""
+    V = f.function_space
+    n = V.dofmap.index_map.size_local
+    x = V.tabulate_dof_coordinates()[:n]
+    rows = np.hstack([np.round(x, 9), f.x.array[:n, None]])
+    rows = np.vstack(COMM.allgather(rows))
+    return rows[np.lexsort(rows[:, 2::-1].T)][:, 3]
+
+
+def _max_diff(a: np.ndarray, b: np.ndarray) -> float:
+    """The largest difference of `a` and `b` on any rank. Every assertion on it fails on every
+    rank together: a rank that fails alone leaves the others waiting at the next collective."""
+    local = float(np.max(np.abs(a - b))) if a.size else 0.0
+    return COMM.allreduce(local, op=MPI.MAX)
+
+
+@pytest.fixture(scope="module", params=["biv", "lv"])
+def ukb_coordinates(request, tmp_path_factory):
+    pytest.importorskip("ukb")
+    geometry = request.param
+    outdir = _outdir(tmp_path_factory, f"ukb_{geometry}")
+    geo = _ukb(
+        outdir,
+        geometry,
+        UKB_CHAR_LENGTH[geometry],
+        coordinates=UKB_METHODS[geometry],
+    )
+    return geometry, outdir, geo
+
+
+def test_ukb_coordinates(ukb_coordinates):
+    geometry, outdir, geo = ukb_coordinates
+    methods = UKB_METHODS[geometry]
+    assert list(geo.coordinates) == list(methods)
+
+    for method in methods:
+        direct = _package_compute(method)(geo.mesh, geo.ffun, coordinate_markers(geo.markers))
+        expected = direct.fields()
+        assert list(geo.coordinates[method]) == list(expected)
+        for name, f in geo.coordinates[method].items():
+            assert f.function_space.mesh is geo.mesh
+            assert f.name == f"{method}_{name}"
+            diff = _max_diff(f.x.array, expected[name].x.array)
+            assert diff <= PACKAGE_REPEAT_ATOL, (method, name, diff)
+
+    # Saved with the geometry, and read back
+    document = read_metadata(geometry_path(outdir), COMM, "h5py")
+    assert document is not None
+    assert document["coordinates"] == {m: list(geo.coordinates[m]) for m in methods}
+    loaded = Geometry.from_file(COMM, geometry_path(outdir))
+    with pytest.warns(DeprecationWarning):
+        from_folder = Geometry.from_folder(COMM, outdir)
+    for other in (loaded, from_folder):
+        assert {m: list(c) for m, c in other.coordinates.items()} == document["coordinates"]
+        # the coordinates are not additional data as well
+        assert not set(other.additional_data) & {
+            f"{m}_{n}" for m, c in other.coordinates.items() for n in c
+        }
+        for method in methods:
+            for name, f in other.coordinates[method].items():
+                assert f.function_space.mesh is other.mesh
+                assert np.allclose(
+                    _by_position(f),
+                    _by_position(geo.coordinates[method][name]),
+                    rtol=0,
+                    atol=1e-12,
+                ), (method, name)
+
+
+def test_saving_a_loaded_geometry_keeps_the_coordinates(ukb_coordinates, tmp_path_factory):
+    geometry, outdir, geo = ukb_coordinates
+    loaded = Geometry.from_file(COMM, geometry_path(outdir))
+    path = _outdir(tmp_path_factory, "resaved") / "geometry.h5"
+    loaded.save(path)
+    again = Geometry.from_file(COMM, path)
+    assert {m: list(c) for m, c in again.coordinates.items()} == {
+        m: list(c) for m, c in geo.coordinates.items()
+    }
+    for method, fields in again.coordinates.items():
+        for name, f in fields.items():
+            assert np.allclose(
+                _by_position(f), _by_position(geo.coordinates[method][name]), rtol=0, atol=1e-12
+            )
+
+
+@needs_ukb
+def test_biv_uvc_on_coarse_ukb(tmp_path_factory):
+    """The package's BiV UVC on the UKB mean shape at 10 mm: an error from the package."""
+    outdir = _outdir(tmp_path_factory, "ukb_biv_coarse")
+    try:
+        geo = _ukb(outdir, "biv", 10.0, coordinates=("uvc",))
+    except ValueError as e:
+        pytest.xfail(f"cardiac-coordinates cannot compute BiV UVC on this mesh: {e}")
+    assert set(geo.coordinates["uvc"]) >= {"z", "rho", "phi", "nu"}
+
+
+def test_cobiveco_on_lv_raises(tmp_path_factory):
+    outdir = _outdir(tmp_path_factory, "lv_cobiveco")
+    with pytest.raises(ValueError, match="Cobiveco needs a biventricular mesh; use 'uvc'"):
+        mesh.lv_ellipsoid(outdir, coordinates=("cobiveco",))
+
+
+def test_unknown_method_raises(tmp_path_factory):
+    outdir = _outdir(tmp_path_factory, "unknown")
+    with pytest.raises(ValueError, match="'cobivecox'"):
+        mesh.lv_ellipsoid(outdir, coordinates=("cobivecox",))
+    # Before any meshing
+    assert not (outdir / "geometry.h5").exists()
+    geo = mesh.lv_ellipsoid(outdir)
+    with pytest.raises(ValueError, match="'ldrb'"):
+        compute_coordinates(geo.mesh, geo.ffun, geo.cfun, geo.markers, ["ldrb"])
+
+
+def test_coordinate_markers():
+    assert coordinate_markers(
+        {"ENDO": (6, 2), "EPI": (7, 2), "BASE": (5, 2), "MYOCARDIUM": (8, 3), "ENDOPT": (1, 0)}
+    ) == {"LV_ENDO": (6, 2), "EPI": (7, 2), "BASE": (5, 2)}
+    assert coordinate_markers(
+        {"ENDO_LV": (1, 2), "ENDO_RV": (2, 2), "EPI": (3, 2), "BASE": (4, 2)}
+    ) == {"LV_ENDO": (1, 2), "RV_ENDO": (2, 2), "EPI": (3, 2), "BASE": (4, 2)}
+    assert coordinate_markers({"LV": (3, 2), "RV": (4, 2), "EPI": (1, 2), "BASE": (2, 2)}) == {
+        "LV_ENDO": (3, 2),
+        "RV_ENDO": (4, 2),
+        "EPI": (1, 2),
+        "BASE": (2, 2),
+    }
+    ukb_names = {"LV_ENDO": (1, 2), "EPI": (2, 2), "RV_SEPTUM": (3, 2), "MV": (5, 2)}
+    assert coordinate_markers(ukb_names | {"Wall": (9, 3)}) == ukb_names
+    # A standard name wins over an old one, whatever the order
+    assert coordinate_markers({"ENDO": (1, 2), "LV_ENDO": (2, 2)}) == {"LV_ENDO": (2, 2)}
+
+
+@needs_ukb
+def test_closed_coordinates(tmp_path_factory):
+    outdir = _outdir(tmp_path_factory, "ukb_biv_closed")
+    geo = _ukb(outdir, "biv-closed", 10.0, coordinates=("cobiveco",))
+    coordinates, raw = compute_coordinates(geo.mesh, geo.ffun, geo.cfun, geo.markers, ("cobiveco",))
+    wall, wall_ffun, parent_cells = extract_submesh(
+        geo.mesh, geo.cfun, geo.ffun, [geo.markers["Wall"][0]]
+    )
+    # The raw result is on the wall submesh
+    assert raw["cobiveco"].mesh.topology.index_map(3).size_global == (
+        wall.topology.index_map(3).size_global
+    )
+    direct = cardiac_coordinates.compute(wall, wall_ffun, coordinate_markers(geo.markers))
+
+    V = geo.coordinates["cobiveco"]["ab"].function_space
+    tdim = geo.mesh.topology.dim
+    num_cells = geo.mesh.topology.index_map(tdim).size_local
+    # Each P1 dof of a wall cell: 1 on any rank
+    in_wall = dolfinx.fem.Function(V)
+    in_wall.x.array[V.dofmap.list[parent_cells].ravel()] = 1.0
+    in_wall.x.scatter_reverse(dolfinx.la.InsertMode.add)
+    in_wall.x.scatter_forward()
+    cavity_cells = np.hstack(
+        [geo.cfun.find(v) for k, (v, d) in geo.markers.items() if k.endswith("_CAVITY")]
+    )
+    cavity_cells = cavity_cells[cavity_cells < num_cells]
+    cavity_only = np.setdiff1d(
+        V.dofmap.list[cavity_cells].ravel(), np.flatnonzero(in_wall.x.array > 0)
+    )
+    assert COMM.allreduce(cavity_only.size) > 0
+
+    for name, expected in direct.fields().items():
+        for f in (geo.coordinates["cobiveco"][name], coordinates["cobiveco"][name]):
+            assert f.function_space.mesh is geo.mesh
+            sub_dofs = expected.function_space.dofmap.list[: len(parent_cells)]
+            diff = _max_diff(f.x.array[V.dofmap.list[parent_cells]], expected.x.array[sub_dofs])
+            assert diff <= PACKAGE_REPEAT_ATOL, (name, diff)
+            assert _max_diff(f.x.array[cavity_only], 0.0 * f.x.array[cavity_only]) == 0.0, name
+
+
+def _check_ranges(fields: dict[str, dolfinx.fem.Function], ranges: dict[str, tuple]) -> None:
+    for name, (lo, hi) in ranges.items():
+        values = fields[name].x.array
+        vmin = COMM.allreduce(values.min(), op=MPI.MIN)
+        vmax = COMM.allreduce(values.max(), op=MPI.MAX)
+        assert lo - 1e-8 <= vmin and vmax <= hi + 1e-8, (name, vmin, vmax)
+
+
+# The package's ranges (``cardiac_coordinates.Coordinates`` and ``uvc.UVC``) on meshes with a
+# flat base, where there are no valve bridges
+COBIVECO_RANGES = {
+    "tv": (0, 1),
+    "tm": (0, 1),
+    "ab": (0, 1),
+    "rt": (0, 1),
+    "rtSin": (-1, 1),
+    "rtCos": (-1, 1),
+}
+UVC_RANGES = {
+    "z": (0, 1),
+    "rho": (0, 1),
+    "phi": (-math.pi, math.pi),
+    "phi_sin": (-1, 1),
+    "phi_cos": (-1, 1),
+}
+
+
+def test_ellipsoid_coordinates(tmp_path_factory):
+    geo = mesh.lv_ellipsoid(_outdir(tmp_path_factory, "lv_ellipsoid"), coordinates=("uvc",))
+    assert list(geo.coordinates) == ["uvc"]
+    _check_ranges(geo.coordinates["uvc"], UVC_RANGES | {"nu": (-1, -1)})
+
+    geo = mesh.biv_ellipsoid(_outdir(tmp_path_factory, "biv_ellipsoid"), coordinates=("cobiveco",))
+    assert list(geo.coordinates) == ["cobiveco"]
+    _check_ranges(geo.coordinates["cobiveco"], COBIVECO_RANGES)
+
+    outdir = _outdir(tmp_path_factory, "biv_ellipsoid_both")
+    try:
+        geo = mesh.biv_ellipsoid(outdir, coordinates=("cobiveco", "uvc"))
+    except ValueError as e:
+        pytest.xfail(
+            f"cardiac-coordinates cannot compute BiV UVC on the default biv_ellipsoid: {e}"
+        )
+    _check_ranges(geo.coordinates["cobiveco"], COBIVECO_RANGES)
+    _check_ranges(geo.coordinates["uvc"], UVC_RANGES | {"nu": (-1, 1)})
+
+
+def test_old_folder_has_no_coordinates(tmp_path_factory):
+    # A format-0 folder, as cardiac-geometriesx wrote it before format 1
+    folder = _outdir(tmp_path_factory, "format0")
+    write_format0(geometry_path(folder), make_cube_geometry(COMM, fields=False))
+    with pytest.warns(DeprecationWarning):
+        geo = Geometry.from_folder(COMM, folder)
+    assert geo.file_format == 0
+    assert geo.coordinates == {}
+
+    # A format-1 file written without coordinates (cardiac-geometriesx 0.24.0)
+    path = _outdir(tmp_path_factory, "format1") / "geometry.h5"
+    make_cube_geometry(COMM).save(path)
+    document = read_metadata(path, COMM, "h5py")
+    assert document is not None and "coordinates" not in document
+    geo = Geometry.from_file(COMM, path)
+    assert geo.file_format == 1
+    assert geo.coordinates == {}
+    assert set(geo.additional_data) == {"celltype", "activation_time"}
+
+
+def test_coordinates_clash_with_additional_data(tmp_path_factory):
+    geo = make_cube_geometry(COMM)
+    geo.coordinates = {"uvc": {"celltype": geo.additional_data["celltype"]}}
+    geo.additional_data["uvc_celltype"] = geo.additional_data["celltype"]
+    path = _outdir(tmp_path_factory, "clash") / "geometry.h5"
+    with pytest.raises(ValueError, match="uvc_celltype"):
+        geo.save(path)
+
+
+@needs_ukb
+def test_reuse_mesh_with_coordinates(tmp_path_factory):
+    outdir = _outdir(tmp_path_factory, "ukb_lv_reuse")
+    first = _ukb(outdir, "lv", 10.0)
+    assert first.coordinates == {}
+    assert Geometry.from_file(COMM, geometry_path(outdir)).coordinates == {}
+
+    geo = _ukb(outdir, "lv", 10.0, coordinates=("uvc",), reuse_mesh=True)
+    assert list(geo.coordinates) == ["uvc"]
+    loaded = Geometry.from_file(COMM, geometry_path(outdir))
+    assert list(loaded.coordinates) == ["uvc"]
+    assert loaded.mesh.topology.index_map(0).size_global == (
+        first.mesh.topology.index_map(0).size_global
+    )
+    for name, f in geo.coordinates["uvc"].items():
+        assert np.allclose(_by_position(loaded.coordinates["uvc"][name]), _by_position(f))
+
+
+def test_cli_coordinates(tmp_path_factory):
+    path = _outdir(tmp_path_factory, "cli")
+    res = CliRunner().invoke(
+        cli.biv_ellipsoid, [path.as_posix(), "--coordinates", "cobiveco", "--no-export"]
+    )
+    assert res.exit_code == 0, res.output
+    geo = Geometry.from_file(COMM, path / "geometry.h5")
+    assert list(geo.coordinates) == ["cobiveco"]
+    assert {"tv", "tm", "ab", "rt"} <= set(geo.coordinates["cobiveco"])
+
+
+def test_cli_coordinates_option_values():
+    assert cli.split_coordinates(("cobiveco,uvc",)) == ("cobiveco", "uvc")
+    assert cli.split_coordinates(("cobiveco", " uvc ,", "cobiveco")) == ("cobiveco", "uvc")
+    assert cli.split_coordinates(()) == ()
+    res = CliRunner().invoke(cli.lv_ellipsoid, ["unused", "--coordinates", "uvc,foo"])
+    assert res.exit_code == 2
+    assert "unknown method 'foo'" in res.output
+
+
+def test_no_coordinates_no_warning(tmp_path_factory):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        geo = mesh.lv_ellipsoid(_outdir(tmp_path_factory, "plain"))
+    assert geo.coordinates == {}
+
+
+def test_export_and_inspect_show_coordinates(tmp_path_factory):
+    from cardiac_geometries.summary import summarize
+
+    outdir = _outdir(tmp_path_factory, "lv_export")
+    mesh.lv_ellipsoid(outdir, coordinates=("uvc",))
+    geo = Geometry.from_file(COMM, geometry_path(outdir))
+    fields = summarize(geo)["fields"]
+    assert fields["uvc_rho"]["description"].startswith("UVC transmural")
+    assert fields["uvc_nu"]["min"] == fields["uvc_nu"]["max"] == -1.0
+    if COMM.size > 1:
+        return
+    pytest.importorskip("pyvista")
+    import pyvista
+
+    from cardiac_geometries.export import export
+
+    export(geo, outdir / "viz")
+    volume = pyvista.read(outdir / "viz" / "volume.vtu")
+    assert {f"uvc_{n}" for n in geo.coordinates["uvc"]} <= set(volume.point_data)

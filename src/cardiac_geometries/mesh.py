@@ -18,6 +18,7 @@ import numpy as np
 from structlog import get_logger
 
 from . import utils
+from .coordinates import check_methods, compute_coordinates
 from .geometry import DEFAULT_IO_BACKEND, Geometry, geometry_path, save_geometry
 from .input_tables import DATA_FIELD_KEYS, check_field_keys
 from .metadata import UNITS
@@ -163,6 +164,22 @@ REUSE_KEYS = (
 )
 
 
+def _coordinates(
+    mesh: dolfinx.mesh.Mesh,
+    ffun: dolfinx.mesh.MeshTags | None,
+    cfun: dolfinx.mesh.MeshTags | None,
+    markers: dict[str, tuple[int, int]],
+    methods: typing.Sequence[str],
+    options: dict[str, dict] | None,
+) -> dict[str, dict[str, dolfinx.fem.Function]]:
+    """The fields of the coordinate `methods` (:func:`compute_coordinates`), {} for none."""
+    if not methods:
+        return {}
+    if ffun is None:
+        raise ValueError("Coordinates need the facet tags of the mesh")
+    return compute_coordinates(mesh, ffun, cfun, markers, methods, options)[0]
+
+
 def _check_unit(unit: str | None) -> None:
     """Raise `ValueError` for a unit that is given and not one of :data:`UNITS`."""
     if unit is not None and unit not in UNITS:
@@ -266,6 +283,8 @@ def ukb(
     rv_septum_fraction: float | None = None,
     reuse_mesh: bool = False,
     score: typing.Sequence[float] | None = None,
+    coordinates: typing.Sequence[str] = (),
+    coordinates_options: dict[str, dict] | None = None,
 ) -> Geometry:
     """Create a mesh from the UK-Biobank atlas using
     the ukb-atlas package.
@@ -353,6 +372,16 @@ def ukb(
         PCA scores of the shape, in standard deviations, one per mode from mode 0 (passed to
         ukb-atlas as ``--score``). When given they replace `mode` and `std`, so shapes that
         combine several modes can be made. By default None
+    coordinates : Sequence[str], optional
+        Ventricular coordinates to compute with cardiac-coordinates and save with the
+        geometry (``Geometry.coordinates``): ``"cobiveco"`` (CobivecoX with the four valve
+        planes, Cobiveco on a flat base; biventricular meshes only) and/or ``"uvc"`` (UVC,
+        biventricular or LV-only). On a closed geometry they are computed on the wall and are
+        0 inside the cavities. See :mod:`cardiac_geometries.coordinates`. By default none
+    coordinates_options : dict[str, dict] | None, optional
+        Per method, keyword arguments of its ``compute`` in cardiac-coordinates, e.g.
+        ``{"uvc": {"septum_point": [0, 1, 0]}}``; ``"markers"`` replaces the markers. By
+        default None
 
     Returns
     -------
@@ -368,6 +397,7 @@ def ukb(
     """
     if geometry not in UKB_GEOMETRIES:
         raise ValueError(f"Unknown geometry {geometry!r}, expected one of {UKB_GEOMETRIES}")
+    coordinates = check_methods(coordinates)
     if clipped and geometry != "biv":
         raise ValueError("Clipping is only supported for the 'biv' geometry")
     if fiber_method is None:
@@ -521,6 +551,15 @@ def ukb(
             )
         fibers = microstructure._asdict()
 
+    coordinate_fields = _coordinates(
+        gmsh_geometry.mesh,
+        gmsh_geometry.ffun,
+        gmsh_geometry.cfun,
+        gmsh_geometry.markers,
+        coordinates,
+        coordinates_options,
+    )
+
     with dolfinx.common.Timer(TIMER_SAVE):
         save_geometry(
             unit="mm",
@@ -535,6 +574,7 @@ def ukb(
             f0=fibers.get("f0", None),
             s0=fibers.get("s0", None),
             n0=fibers.get("n0", None),
+            coordinates=coordinate_fields,
         )
         # Written last, so a folder with info.json holds a complete result (see reuse_mesh)
         if comm.rank == 0:
@@ -555,6 +595,7 @@ def ukb(
         s0=fibers.get("s0", None),
         n0=fibers.get("n0", None),
         info=info,
+        coordinates=coordinate_fields,
     )
 
 
@@ -582,6 +623,8 @@ def biv_ellipsoid(
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     unit: str = "cm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    coordinates: typing.Sequence[str] = (),
+    coordinates_options: dict[str, dict] | None = None,
 ) -> Geometry:
     """Create BiV ellipsoidal geometry
 
@@ -629,6 +672,16 @@ def biv_ellipsoid(
     unit : str, optional
         Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
         records, by default "cm"
+    coordinates : Sequence[str], optional
+        Ventricular coordinates to compute with cardiac-coordinates and save with the
+        geometry (``Geometry.coordinates``): ``"cobiveco"`` (CobivecoX with the four valve
+        planes, Cobiveco on a flat base; biventricular meshes only) and/or ``"uvc"`` (UVC,
+        biventricular or LV-only). On a closed geometry they are computed on the wall and are
+        0 inside the cavities. See :mod:`cardiac_geometries.coordinates`. By default none
+    coordinates_options : dict[str, dict] | None, optional
+        Per method, keyword arguments of its ``compute`` in cardiac-coordinates, e.g.
+        ``{"uvc": {"septum_point": [0, 1, 0]}}``; ``"markers"`` replaces the markers. By
+        default None
 
     Returns
     -------
@@ -637,6 +690,7 @@ def biv_ellipsoid(
 
     """
     _check_unit(unit)
+    coordinates = check_methods(coordinates)
     outdir = Path(outdir)
     mesh_name = outdir / "biv_ellipsoid.msh"
     info = {
@@ -725,6 +779,15 @@ def biv_ellipsoid(
 
         fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
 
+    coordinate_fields = _coordinates(
+        geometry.mesh,
+        geometry.ffun,
+        geometry.cfun,
+        geometry.markers,
+        coordinates,
+        coordinates_options,
+    )
+
     save_geometry(
         unit=unit,
         path=geometry_path(outdir, io_backend),
@@ -738,6 +801,7 @@ def biv_ellipsoid(
         f0=fibers.get("f0", None),
         s0=fibers.get("s0", None),
         n0=fibers.get("n0", None),
+        coordinates=coordinate_fields,
     )
 
     return Geometry(
@@ -752,6 +816,7 @@ def biv_ellipsoid(
         s0=fibers.get("s0", None),
         n0=fibers.get("n0", None),
         info=info,
+        coordinates=coordinate_fields,
     )
 
 
@@ -778,6 +843,8 @@ def lv_ellipsoid(
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    coordinates: typing.Sequence[str] = (),
+    coordinates_options: dict[str, dict] | None = None,
 ) -> Geometry:
     """Create an LV ellipsoidal geometry
 
@@ -830,6 +897,16 @@ def lv_ellipsoid(
     unit : str, optional
         Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
         records, by default "mm"
+    coordinates : Sequence[str], optional
+        Ventricular coordinates to compute with cardiac-coordinates and save with the
+        geometry (``Geometry.coordinates``): ``"cobiveco"`` (CobivecoX with the four valve
+        planes, Cobiveco on a flat base; biventricular meshes only) and/or ``"uvc"`` (UVC,
+        biventricular or LV-only). On a closed geometry they are computed on the wall and are
+        0 inside the cavities. See :mod:`cardiac_geometries.coordinates`. By default none
+    coordinates_options : dict[str, dict] | None, optional
+        Per method, keyword arguments of its ``compute`` in cardiac-coordinates, e.g.
+        ``{"uvc": {"septum_point": [0, 1, 0]}}``; ``"markers"`` replaces the markers. By
+        default None
 
     Returns
     -------
@@ -838,6 +915,7 @@ def lv_ellipsoid(
 
     """
     _check_unit(unit)
+    coordinates = check_methods(coordinates)
 
     outdir = Path(outdir)
     mesh_name = outdir / "lv_ellipsoid.msh"
@@ -949,6 +1027,15 @@ def lv_ellipsoid(
     n0 = kwargs.get("n0", None)
     assert n0 is None or isinstance(n0, dolfinx.fem.Function)
 
+    coordinate_fields = _coordinates(
+        geometry.mesh,
+        geometry.ffun,
+        geometry.cfun,
+        geometry.markers,
+        coordinates,
+        coordinates_options,
+    )
+
     save_geometry(
         unit=unit,
         path=geometry_path(outdir, io_backend),
@@ -962,6 +1049,7 @@ def lv_ellipsoid(
         f0=f0,
         s0=s0,
         n0=n0,
+        coordinates=coordinate_fields,
     )
     return Geometry(
         unit=unit,
@@ -975,6 +1063,7 @@ def lv_ellipsoid(
         s0=s0,
         n0=n0,
         info=info,
+        coordinates=coordinate_fields,
     )
 
 
@@ -2436,6 +2525,8 @@ def from_volume(
     cell_names: Mapping[int, str] | None = None,
     fibers: Mapping[str, str] | None = None,
     fields: Mapping[str, Mapping[str, Any]] | None = None,
+    coordinates: typing.Sequence[str] = (),
+    coordinates_options: dict[str, dict] | None = None,
 ) -> Geometry:
     """A geometry from a tetrahedral volume mesh and labelled boundary surfaces, e.g. a patient
     mesh made with another tool.
@@ -2497,6 +2588,16 @@ def from_volume(
     unit : str | None, optional
         Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
         records, by default None: no unit is recorded, and ``geox check`` reports that
+    coordinates : Sequence[str], optional
+        Ventricular coordinates to compute with cardiac-coordinates and save with the
+        geometry (``Geometry.coordinates``): ``"cobiveco"`` (CobivecoX with the four valve
+        planes, Cobiveco on a flat base; biventricular meshes only) and/or ``"uvc"`` (UVC,
+        biventricular or LV-only). On a closed geometry they are computed on the wall and are
+        0 inside the cavities. See :mod:`cardiac_geometries.coordinates`. By default none
+    coordinates_options : dict[str, dict] | None, optional
+        Per method, keyword arguments of its ``compute`` in cardiac-coordinates, e.g.
+        ``{"uvc": {"septum_point": [0, 1, 0]}}``; ``"markers"`` replaces the markers. By
+        default None
 
     Returns
     -------
@@ -2515,6 +2616,7 @@ def from_volume(
     if (surfaces is None) == (rule is None):
         raise ValueError("Give exactly one of surfaces and rule")
     _check_volume_data(cell_tags, cell_names, fibers, fields, create_fibers)
+    coordinates = check_methods(coordinates)
     outdir = Path(outdir)
     if comm.rank == 0:
         outdir.mkdir(parents=True, exist_ok=True)
@@ -2659,6 +2761,8 @@ def from_volume(
             )
         microstructure_fibers = microstructure._asdict()
 
+    coordinate_fields = _coordinates(mesh, ffun, cfun, markers, coordinates, coordinates_options)
+
     with dolfinx.common.Timer(TIMER_SAVE):
         save_geometry(
             unit=unit,
@@ -2675,6 +2779,7 @@ def from_volume(
             n0=microstructure_fibers.get("n0", None),
             additional_data=additional_data,
             additional_data_info=additional_data_info,
+            coordinates=coordinate_fields,
         )
     return Geometry(
         unit=unit,
@@ -2690,4 +2795,5 @@ def from_volume(
         info=info,
         additional_data=additional_data,
         additional_data_info=additional_data_info,
+        coordinates=coordinate_fields,
     )

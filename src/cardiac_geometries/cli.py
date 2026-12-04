@@ -12,6 +12,7 @@ import dolfinx
 import rich_click as click
 
 from . import mesh
+from .coordinates import METHODS as COORDINATE_METHODS
 from .geometry import DEFAULT_IO_BACKEND, IO_BACKENDS, find_geometry_file, geometry_path
 from .metadata import UNITS
 from .standard import CELLTYPE_SPACES
@@ -41,6 +42,34 @@ io_backend_option = click.option(
         "io4dolfinx backend used to write the geometry, h5py (geometry.h5) or adios2 (geometry.bp)"
     ),
     show_default=True,
+)
+
+
+def split_coordinates(values: tuple[str, ...]) -> tuple[str, ...]:
+    """The methods of ``--coordinates``: each value may list several, separated by commas, and
+    the option may be repeated; repeats are dropped."""
+    methods = (m.strip() for value in values for m in value.split(","))
+    return tuple(dict.fromkeys(m for m in methods if m))
+
+
+def _coordinates_callback(ctx, param, value: tuple[str, ...]) -> tuple[str, ...]:
+    methods = split_coordinates(value)
+    unknown = [m for m in methods if m not in COORDINATE_METHODS]
+    if unknown:
+        raise click.BadParameter(
+            f"unknown method {unknown[0]!r}; expected {', '.join(COORDINATE_METHODS)}"
+        )
+    return methods
+
+
+coordinates_option = click.option(
+    "--coordinates",
+    multiple=True,
+    callback=_coordinates_callback,
+    help=(
+        "Ventricular coordinates to compute with cardiac-coordinates and save with the "
+        "geometry, comma-separated or repeated: cobiveco (biventricular meshes) and uvc"
+    ),
 )
 
 
@@ -284,6 +313,7 @@ def app():
         "to the RV, in [0, 1]  [default: 0.5]"
     ),
 )
+@coordinates_option
 @io_backend_option
 @export_option
 def ukb(
@@ -308,6 +338,7 @@ def ukb(
     rv_septum_fraction: float | None = None,
     io_backend: str = DEFAULT_IO_BACKEND,
     score: tuple[float, ...] = (),
+    coordinates: tuple[str, ...] = (),
 ):
     outdir = Path(outdir)
     outdir.mkdir(exist_ok=True)
@@ -334,6 +365,7 @@ def ukb(
         rv_regions=rv_regions,
         rv_septum_fraction=rv_septum_fraction,
         score=list(score) or None,
+        coordinates=coordinates,
     )
 
 
@@ -388,6 +420,7 @@ def ukb(
     ),
 )
 @unit_option(required=True)
+@coordinates_option
 @io_backend_option
 @export_option
 def from_volume(
@@ -402,6 +435,7 @@ def from_volume(
     data_file: str | None = None,
     unit: str | None = None,
     io_backend: str = DEFAULT_IO_BACKEND,
+    coordinates: tuple[str, ...] = (),
 ):
     parsed = {}
     for item in surfaces:
@@ -426,6 +460,7 @@ def from_volume(
             fiber_space=fiber_space,
             unit=unit,
             io_backend=io_backend,
+            coordinates=coordinates,
             **data,
         )
     except ValueError as e:
@@ -570,6 +605,7 @@ def from_volume(
     show_default=True,
 )
 @unit_option("mm")
+@coordinates_option
 @io_backend_option
 @export_option
 def lv_ellipsoid(
@@ -593,6 +629,7 @@ def lv_ellipsoid(
     order: int = 1,
     unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    coordinates: tuple[str, ...] = (),
 ):
     outdir = Path(outdir)
     outdir.mkdir(exist_ok=True)
@@ -618,6 +655,7 @@ def lv_ellipsoid(
         order=order,
         unit=unit,
         io_backend=io_backend,
+        coordinates=coordinates,
     )
 
 
@@ -938,6 +976,7 @@ def lv_ellipsoid_2D(
     show_default=True,
 )
 @unit_option("cm")
+@coordinates_option
 @io_backend_option
 @export_option
 def biv_ellipsoid(
@@ -963,6 +1002,7 @@ def biv_ellipsoid(
     order: int = 1,
     unit: str = "cm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    coordinates: tuple[str, ...] = (),
 ):
     init_logging(verbose=verbose)
     outdir = Path(outdir)
@@ -991,6 +1031,7 @@ def biv_ellipsoid(
         order=order,
         unit=unit,
         io_backend=io_backend,
+        coordinates=coordinates,
     )
 
 
