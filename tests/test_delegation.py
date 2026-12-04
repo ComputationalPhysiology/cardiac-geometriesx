@@ -87,7 +87,11 @@ def _same(a, b):
         return all(_same(u, v) for u, v in zip(a, b, strict=True))
     if isinstance(a, dict):
         return a == b or all(_same(a[k], b[k]) for k in a)
-    return np.array_equal(np.asarray(a), np.asarray(b))
+    a, b = np.asarray(a), np.asarray(b)
+    if MPI.COMM_WORLD.size == 1 or not np.issubdtype(a.dtype, np.floating):
+        return np.array_equal(a, b)
+    # Independent parallel solves agree only to round-off (not reproducible bit for bit).
+    return a.shape == b.shape and np.allclose(a, b, rtol=0, atol=1e-12)
 
 
 @pytest.mark.parametrize("name", sorted(_signatures_names()))
