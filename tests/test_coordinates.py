@@ -37,10 +37,11 @@ needs_ukb = pytest.mark.skipif(not HAS_UKB, reason="needs ukb-atlas")
 #: coarsest size at which it runs; `test_biv_uvc_on_coarse_ukb` documents the 10 mm failure.
 UKB_CHAR_LENGTH = {"biv": 3.0, "lv": 10.0}
 UKB_METHODS = {"biv": ("cobiveco", "uvc"), "lv": ("uvc",)}
-#: How closely two calls of the package on the same mesh agree. Serially they are identical; on
-#: more than one rank its Cobiveco ``ab`` (and ``rt``) differ between calls by up to 1e-8 on
-#: the 3 mm UKB mesh (measured), so a second call cannot reproduce the first to 1e-12 there.
-PACKAGE_REPEAT_ATOL = 1e-12 if MPI.COMM_WORLD.size == 1 else 1e-6
+#: Whether the fields are compared with a second, independent call of the package. Serially
+#: two calls on the same mesh are identical. On more than one rank the package's Cobiveco
+#: ``ab`` differs between calls (by 1e-8 and more on the 3 mm UKB mesh), so there the fields are
+#: compared with the package's results from the same `compute_coordinates` call instead.
+INDEPENDENT_SOLVE = MPI.COMM_WORLD.size == 1
 
 
 def _outdir(tmp_path_factory, name: str) -> Path:
@@ -62,14 +63,16 @@ def _package_compute(method: str):
     return {"cobiveco": cardiac_coordinates.compute, "uvc": cardiac_coordinates.uvc.compute}[method]
 
 
-def _by_position(f: dolfinx.fem.Function) -> np.ndarray:
-    """The values of the P1 function `f` at the owned vertices of every rank, ordered by the
-    vertex coordinates, so that two meshes of the same vertices, partitioned or numbered
-    differently, give the same array."""
+def _by_position(f: dolfinx.fem.Function, mask: np.ndarray | None = None) -> np.ndarray:
+    """The values of the P1 function `f` at the owned vertices of every rank (those where `mask`
+    is True, if given), ordered by the vertex coordinates, so that two meshes of the same
+    vertices, partitioned or numbered differently, give the same array."""
     V = f.function_space
     n = V.dofmap.index_map.size_local
     x = V.tabulate_dof_coordinates()[:n]
     rows = np.hstack([np.round(x, 9), f.x.array[:n, None]])
+    if mask is not None:
+        rows = rows[mask[:n]]
     rows = np.vstack(COMM.allgather(rows))
     return rows[np.lexsort(rows[:, 2::-1].T)][:, 3]
 
@@ -100,15 +103,27 @@ def test_ukb_coordinates(ukb_coordinates):
     methods = UKB_METHODS[geometry]
     assert list(geo.coordinates) == list(methods)
 
+    if INDEPENDENT_SOLVE:
+        # The fields `ukb` returns equal a direct call of the package
+        results = {
+            method: _package_compute(method)(geo.mesh, geo.ffun, coordinate_markers(geo.markers))
+            for method in methods
+        }
+        coordinates = geo.coordinates
+    else:
+        # The fields equal the package's results of the same call
+        coordinates, results = compute_coordinates(
+            geo.mesh, geo.ffun, geo.cfun, geo.markers, methods
+        )
     for method in methods:
-        direct = _package_compute(method)(geo.mesh, geo.ffun, coordinate_markers(geo.markers))
-        expected = direct.fields()
+        expected = results[method].fields()
         assert list(geo.coordinates[method]) == list(expected)
-        for name, f in geo.coordinates[method].items():
+        assert list(coordinates[method]) == list(expected)
+        for name, f in coordinates[method].items():
             assert f.function_space.mesh is geo.mesh
             assert f.name == f"{method}_{name}"
             diff = _max_diff(f.x.array, expected[name].x.array)
-            assert diff <= PACKAGE_REPEAT_ATOL, (method, name, diff)
+            assert diff <= 1e-12, (method, name, diff)
 
     # Saved with the geometry, and read back
     document = read_metadata(geometry_path(outdir), COMM, "h5py")
@@ -209,7 +224,11 @@ def test_closed_coordinates(tmp_path_factory):
     assert raw["cobiveco"].mesh.topology.index_map(3).size_global == (
         wall.topology.index_map(3).size_global
     )
-    direct = cardiac_coordinates.compute(wall, wall_ffun, coordinate_markers(geo.markers))
+    direct = (
+        cardiac_coordinates.compute(wall, wall_ffun, coordinate_markers(geo.markers))
+        if INDEPENDENT_SOLVE
+        else None
+    )
 
     V = geo.coordinates["cobiveco"]["ab"].function_space
     tdim = geo.mesh.topology.dim
@@ -228,13 +247,24 @@ def test_closed_coordinates(tmp_path_factory):
     )
     assert COMM.allreduce(cavity_only.size) > 0
 
-    for name, expected in direct.fields().items():
+    wall_vertices = in_wall.x.array > 0
+    for name, raw_field in raw["cobiveco"].fields().items():
         for f in (geo.coordinates["cobiveco"][name], coordinates["cobiveco"][name]):
             assert f.function_space.mesh is geo.mesh
-            sub_dofs = expected.function_space.dofmap.list[: len(parent_cells)]
-            diff = _max_diff(f.x.array[V.dofmap.list[parent_cells]], expected.x.array[sub_dofs])
-            assert diff <= PACKAGE_REPEAT_ATOL, (name, diff)
             assert _max_diff(f.x.array[cavity_only], 0.0 * f.x.array[cavity_only]) == 0.0, name
+        if direct is not None:
+            # Serially: each wall cell's values equal an independent call on the wall submesh
+            expected = direct.fields()[name]
+            sub_dofs = expected.function_space.dofmap.list[: len(parent_cells)]
+            for f in (geo.coordinates["cobiveco"][name], coordinates["cobiveco"][name]):
+                diff = _max_diff(f.x.array[V.dofmap.list[parent_cells]], expected.x.array[sub_dofs])
+                assert diff <= 1e-12, (name, diff)
+        # On any number of ranks: the wall vertices hold the package's result of the same call
+        f = coordinates["cobiveco"][name]
+        wall_values = _by_position(f, wall_vertices)
+        raw_values = _by_position(raw_field)
+        assert wall_values.shape == raw_values.shape, name
+        assert np.allclose(wall_values, raw_values, rtol=0, atol=1e-12), name
 
 
 def _check_ranges(fields: dict[str, dolfinx.fem.Function], ranges: dict[str, tuple]) -> None:
