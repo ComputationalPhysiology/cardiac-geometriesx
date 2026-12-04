@@ -1,5 +1,8 @@
+import functools
+import json
 import logging
 import math
+import warnings
 from importlib.metadata import metadata
 from pathlib import Path
 
@@ -9,7 +12,9 @@ import dolfinx
 import rich_click as click
 
 from . import mesh
-from .geometry import DEFAULT_IO_BACKEND, IO_BACKEND_SUFFIXES, IO_BACKENDS
+from .geometry import DEFAULT_IO_BACKEND, IO_BACKENDS, find_geometry_file, geometry_path
+from .metadata import UNITS
+from .standard import CELLTYPE_SPACES
 
 logger = logging.getLogger(__name__)
 
@@ -33,10 +38,74 @@ io_backend_option = click.option(
     default=DEFAULT_IO_BACKEND,
     type=click.Choice(IO_BACKENDS),
     help=(
-        "io4dolfinx backend used to write the geometry, adios2 (geometry.bp) or h5py (geometry.h5)"
+        "io4dolfinx backend used to write the geometry, h5py (geometry.h5) or adios2 (geometry.bp)"
     ),
     show_default=True,
 )
+
+
+def export_option(command):
+    """Add ``--export/--no-export`` to a generator command, and after it ran, export the
+    geometry it wrote into ``OUTDIR/viz/`` (a warning instead, and still exit code 0, without
+    pyvista or on more than one rank)."""
+
+    @functools.wraps(command)
+    def wrapper(*args, export: bool = True, **kwargs):
+        command(*args, **kwargs)
+        if export:
+            _export_generated(Path(kwargs["outdir"]), kwargs.get("io_backend", DEFAULT_IO_BACKEND))
+
+    return click.option(
+        "--export/--no-export",
+        default=True,
+        show_default=True,
+        help="Write VTU files for ParaView into OUTDIR/viz/",
+    )(wrapper)
+
+
+def _export_generated(outdir: Path, io_backend: str) -> None:
+    from .export import PYVISTA_MESSAGE, export
+    from .geometry import Geometry
+
+    comm = MPI.COMM_WORLD
+    if comm.size > 1:
+        if comm.rank == 0:
+            logger.warning(
+                "Not exporting for ParaView on more than one rank. "
+                f"Run `geox export {geometry_path(outdir, io_backend)}` on one process."
+            )
+        return
+    try:
+        import pyvista  # noqa: F401
+    except ImportError:
+        has_pyvista = False
+    else:
+        has_pyvista = True
+    if not has_pyvista:
+        logger.warning(f"Not exporting for ParaView. {PYVISTA_MESSAGE}")
+        return
+    path = geometry_path(outdir, io_backend)
+    # The geometry is written by now, so a failing export must not fail the command
+    try:
+        geo = Geometry.from_file(comm=comm, path=path)
+        export(geo, outdir / "viz")
+    except Exception as e:
+        logger.warning(
+            f"The geometry was written to {path}, but exporting it for ParaView failed "
+            f"({type(e).__name__}: {e}). Run `geox export {path}` to try again."
+        )
+
+
+def unit_option(default: str | None = None, required: bool = False):
+    """The ``--unit`` option: the unit of the geometry's coordinates."""
+    return click.option(
+        "--unit",
+        default=default,
+        required=required,
+        type=click.Choice(UNITS),
+        help="The unit of the coordinates of the geometry",
+        show_default=default is not None,
+    )
 
 
 @click.group()
@@ -216,6 +285,7 @@ def app():
     ),
 )
 @io_backend_option
+@export_option
 def ukb(
     outdir: Path | str,
     mode: int = -1,
@@ -307,7 +377,19 @@ def ukb(
     show_default=True,
 )
 @click.option("--fiber-space", default="P_1", type=str, help="Fiber space", show_default=True)
+@click.option(
+    "--data",
+    "data_file",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False),
+    help=(
+        "TOML file with cell_tags = ARRAY, [cells] (tag = name), [fibers] (f0 = ARRAY, ...) and "
+        "[fields.NAME] (array, unit, values or description): arrays of the volume to read"
+    ),
+)
+@unit_option(required=True)
 @io_backend_option
+@export_option
 def from_volume(
     outdir: str,
     volume: str,
@@ -317,6 +399,8 @@ def from_volume(
     create_fibers: bool = False,
     fiber_method: str = "ldrb",
     fiber_space: str = "P_1",
+    data_file: str | None = None,
+    unit: str | None = None,
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     parsed = {}
@@ -325,17 +409,29 @@ def from_volume(
         if not sep or not name or not file:
             raise click.BadParameter(f"Expected NAME=FILE, got {item!r}", param_hint="--surface")
         parsed[name] = Path(file)
-    mesh.from_volume(
-        outdir=Path(outdir),
-        volume=Path(volume),
-        surfaces=parsed,
-        scale=scale,
-        tol=tol,
-        create_fibers=create_fibers,
-        fiber_method=fiber_method,
-        fiber_space=fiber_space,
-        io_backend=io_backend,
-    )
+    data: dict = {}
+    try:
+        if data_file is not None:
+            from .convert import load_volume_data
+
+            data = load_volume_data(Path(data_file))
+        mesh.from_volume(
+            outdir=Path(outdir),
+            volume=Path(volume),
+            surfaces=parsed,
+            scale=scale,
+            tol=tol,
+            create_fibers=create_fibers,
+            fiber_method=fiber_method,
+            fiber_space=fiber_space,
+            unit=unit,
+            io_backend=io_backend,
+            **data,
+        )
+    except ValueError as e:
+        if data_file is None:
+            raise
+        raise click.ClickException(str(e)) from e
 
 
 @click.command(help="Create LV ellipsoidal geometry")
@@ -473,7 +569,9 @@ def from_volume(
     help="Order of the mesh elements",
     show_default=True,
 )
+@unit_option("mm")
 @io_backend_option
+@export_option
 def lv_ellipsoid(
     outdir: Path,
     r_short_endo: float = 7.0,
@@ -493,6 +591,7 @@ def lv_ellipsoid(
     dmu_factor: float = 1 / 4,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     order: int = 1,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     outdir = Path(outdir)
@@ -517,6 +616,7 @@ def lv_ellipsoid(
         dmu_factor=dmu_factor,
         ghost_mode=ghost_mode,
         order=order,
+        unit=unit,
         io_backend=io_backend,
     )
 
@@ -641,7 +741,9 @@ def lv_ellipsoid(
     help="Order of the mesh elements",
     show_default=True,
 )
+@unit_option("mm")
 @io_backend_option
+@export_option
 def lv_ellipsoid_2D(
     outdir: Path,
     r_short_endo: float = 7.0,
@@ -659,6 +761,7 @@ def lv_ellipsoid_2D(
     fiber_space: str = "P_1",
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     order: int = 1,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     outdir = Path(outdir)
@@ -681,6 +784,7 @@ def lv_ellipsoid_2D(
         fiber_space=fiber_space,
         ghost_mode=ghost_mode,
         order=order,
+        unit=unit,
         io_backend=io_backend,
     )
 
@@ -833,7 +937,9 @@ def lv_ellipsoid_2D(
     help="Order of the mesh elements",
     show_default=True,
 )
+@unit_option("cm")
 @io_backend_option
+@export_option
 def biv_ellipsoid(
     outdir: Path,
     char_length: float = 0.4,  # cm
@@ -855,6 +961,7 @@ def biv_ellipsoid(
     verbose: bool = False,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     order: int = 1,
+    unit: str = "cm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     init_logging(verbose=verbose)
@@ -882,6 +989,7 @@ def biv_ellipsoid(
         verbose=verbose,
         ghost_mode=ghost_mode,
         order=order,
+        unit=unit,
         io_backend=io_backend,
     )
 
@@ -971,7 +1079,9 @@ def biv_ellipsoid(
     help="Order of the mesh elements",
     show_default=True,
 )
+@unit_option("mm")
 @io_backend_option
+@export_option
 def slab(
     outdir: Path,
     lx: float = 20.0,
@@ -984,6 +1094,7 @@ def slab(
     fiber_space: str = "P_1",
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     order: int = 1,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     outdir = Path(outdir)
@@ -1001,6 +1112,7 @@ def slab(
         fiber_space=fiber_space,
         ghost_mode=ghost_mode,
         order=order,
+        unit=unit,
         io_backend=io_backend,
     )
 
@@ -1083,7 +1195,9 @@ def slab(
     help="Order of the mesh elements",
     show_default=True,
 )
+@unit_option()
 @io_backend_option
+@export_option
 def slab_in_bath(
     outdir: Path,
     lx: float = 1.0,
@@ -1095,6 +1209,7 @@ def slab_in_bath(
     dx: float = 0.01,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     order: int = 1,
+    unit: str | None = None,
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     outdir = Path(outdir)
@@ -1111,6 +1226,7 @@ def slab_in_bath(
         dx=dx,
         ghost_mode=ghost_mode,
         order=order,
+        unit=unit,
         io_backend=io_backend,
     )
 
@@ -1214,7 +1330,9 @@ def slab_in_bath(
     help="Order of the mesh elements",
     show_default=True,
 )
+@unit_option("mm")
 @io_backend_option
+@export_option
 def cylinder(
     outdir: Path,
     char_length: float = 5.0,
@@ -1229,6 +1347,7 @@ def cylinder(
     fiber_space: str = "P_1",
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     order: int = 1,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     outdir = Path(outdir)
@@ -1248,6 +1367,7 @@ def cylinder(
         fiber_space=fiber_space,
         ghost_mode=ghost_mode,
         order=order,
+        unit=unit,
         io_backend=io_backend,
     )
 
@@ -1341,7 +1461,9 @@ def cylinder(
     help="Order of the mesh elements",
     show_default=True,
 )
+@unit_option("mm")
 @io_backend_option
+@export_option
 def cylinder_elliptical(
     outdir: Path,
     char_length: float = 10.0,
@@ -1355,12 +1477,13 @@ def cylinder_elliptical(
     fiber_angle_epi: float = +60,
     fiber_space: str = "P_1",
     order: int = 1,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     outdir = Path(outdir)
     outdir.mkdir(exist_ok=True)
 
-    geo = mesh.cylinder_elliptical(
+    mesh.cylinder_elliptical(
         outdir=outdir,
         r_inner_x=r_inner_x,
         r_inner_y=r_inner_y,
@@ -1373,9 +1496,9 @@ def cylinder_elliptical(
         fiber_angle_epi=fiber_angle_epi,
         fiber_space=fiber_space,
         order=order,
+        unit=unit,
         io_backend=io_backend,
     )
-    geo.save(outdir / f"cylinder{IO_BACKEND_SUFFIXES[io_backend]}")
 
 
 @click.command(help="Create racetrack cylinder geometry")
@@ -1484,7 +1607,9 @@ def cylinder_elliptical(
     help="Order of the mesh elements",
     show_default=True,
 )
+@unit_option("mm")
 @io_backend_option
+@export_option
 def cylinder_racetrack(
     outdir: Path,
     char_length: float = 10.0,
@@ -1500,6 +1625,7 @@ def cylinder_racetrack(
     fillet_radius: float | None = None,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     order: int = 1,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     outdir = Path(outdir)
@@ -1520,6 +1646,7 @@ def cylinder_racetrack(
         ghost_mode=ghost_mode,
         fillet_radius=fillet_radius,
         order=order,
+        unit=unit,
         io_backend=io_backend,
     )
 
@@ -1644,7 +1771,9 @@ def cylinder_racetrack(
     help="Order of the mesh elements",
     show_default=True,
 )
+@unit_option("mm")
 @io_backend_option
+@export_option
 def cylinder_D_shaped(
     outdir: Path,
     char_length: float = 10.0,
@@ -1662,6 +1791,7 @@ def cylinder_D_shaped(
     fillet_radius: float | None = None,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     order: int = 1,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ):
     outdir = Path(outdir)
@@ -1684,6 +1814,7 @@ def cylinder_D_shaped(
         ghost_mode=ghost_mode,
         fillet_radius=fillet_radius,
         order=order,
+        unit=unit,
         io_backend=io_backend,
     )
 
@@ -1769,11 +1900,173 @@ def rotate(
     init_logging(verbose=verbose)
     comm = MPI.COMM_WORLD
 
-    geo = Geometry.from_folder(comm=comm, folder=folder, ghost_mode=ghost_mode)
-    geo.rotate(target_normal=target_normal, base_marker=base_marker)
-    geo.save_folder(Path(outdir), backend=io_backend)
+    path = find_geometry_file(folder)
+    if path is not None:
+        geo = Geometry.from_file(comm=comm, path=path, ghost_mode=ghost_mode)
+    else:
+        # an old folder: mesh.xdmf and the microstructure files
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            geo = Geometry.from_folder(comm=comm, folder=Path(folder), ghost_mode=ghost_mode)
+    rotated = geo.rotate(target_normal=target_normal, base_marker=base_marker)
+    outdir = Path(outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+    rotated.save(geometry_path(outdir, io_backend), backend=io_backend)
+    if comm.rank == 0:
+        (outdir / "markers.json").write_text(json.dumps(rotated.markers, indent=4))
+        (outdir / "info.json").write_text(json.dumps(rotated.info, indent=4))
 
 
+def _geometry_file(file: Path | str) -> Path:
+    """`file` as the path of a geometry file. A folder (but an adios2 ``.bp`` directory) is not
+    one: raise a ClickException that names the file inside it, or suggests `geox convert`."""
+    path = Path(file)
+    if path.is_dir() and path.suffix.lower() != ".bp":
+        inside = find_geometry_file(path)
+        if inside is not None:
+            raise click.ClickException(f"{path} is a folder; give the file {inside}")
+        raise click.ClickException(
+            f"{path} is a folder with no geometry.h5 or geometry.bp. If it holds a geometry "
+            "in an older layout, convert it into a file with `geox convert`"
+        )
+    return path
+
+
+def _read_geometry(comm: MPI.Comm, path: Path):
+    """The geometry in the file `path`, or a ClickException if its format is too new."""
+    from .geometry import Geometry
+    from .metadata import FormatError
+
+    try:
+        return Geometry.from_file(comm=comm, path=path)
+    except FormatError as e:
+        raise click.ClickException(str(e)) from e
+
+
+@click.command(name="check", help="Check a geometry file against the standard")
+@click.argument("file", required=True, type=click.Path(exists=True, dir_okay=True))
+def check_command(file: Path):
+    from .check import Problem, check, has_errors
+    from .geometry import Geometry
+    from .metadata import FormatError
+
+    comm = MPI.COMM_WORLD
+    file = _geometry_file(file)
+    try:
+        geo = Geometry.from_file(comm=comm, path=file)
+    except FormatError as e:
+        problems = [Problem("C1", "error", str(e))]
+    else:
+        problems = check(geo)
+    if comm.rank == 0:
+        if problems:
+            for problem in problems:
+                click.echo(str(problem))
+        else:
+            click.echo("no problems")
+    if has_errors(problems):
+        raise SystemExit(1)
+
+
+@click.command(name="inspect", help="Print what a geometry file holds")
+@click.argument("file", required=True, type=click.Path(exists=True, dir_okay=True))
+@click.option("--json", "as_json", is_flag=True, help="Print the summary as JSON")
+def inspect_command(file: Path, as_json: bool):
+    from .summary import format_summary, summarize
+
+    comm = MPI.COMM_WORLD
+    file = _geometry_file(file)
+    geo = _read_geometry(comm, file)
+    summary = summarize(geo, Path(file))
+    if comm.rank == 0:
+        click.echo(json.dumps(summary, default=str) if as_json else format_summary(summary))
+
+
+@click.command(name="convert", help="Convert an existing geometry into one file of format 1")
+@click.argument("source", required=True, type=click.Path(exists=True))
+@click.argument("out", required=True, type=click.Path(dir_okay=False))
+@click.option(
+    "--mapping",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False),
+    help="TOML file with unit, [facets], [cells], [fields.<name>] and [info]",
+)
+def convert_command(source: Path, out: Path, mapping: Path):
+    from .convert import convert
+
+    try:
+        convert(Path(source), Path(out), Path(mapping), comm=MPI.COMM_WORLD)
+    except (ValueError, RuntimeError) as e:
+        raise click.ClickException(str(e)) from e
+    click.echo(f"Wrote {out}")
+
+
+@click.command(name="export", help="Write VTU files of a geometry file for ParaView")
+@click.argument("file", required=True, type=click.Path(exists=True, dir_okay=True))
+@click.option(
+    "-o",
+    "--outdir",
+    type=click.Path(file_okay=False),
+    default=None,
+    help="Folder of the VTU files, by default <file's folder>/<stem>-viz",
+)
+def export_command(file: Path, outdir: Path | None):
+    from .export import export
+
+    comm = MPI.COMM_WORLD
+    file = _geometry_file(file)
+    if comm.size > 1:
+        raise click.ClickException("export works in serial: run it on one process")
+    folder = Path(outdir) if outdir is not None else file.parent / f"{file.stem}-viz"
+    geo = _read_geometry(comm, file)
+    try:
+        written = export(geo, folder)
+    except ImportError as e:
+        raise click.ClickException(str(e)) from e
+    for path in written:
+        click.echo(str(path))
+
+
+@click.command(name="celltype", help="Compute the transmural cell type into a geometry file")
+@click.argument("file", required=True, type=click.Path(exists=True, dir_okay=True))
+@click.option("--endo", default=0.3, show_default=True, help="Endocardial fraction of the wall")
+@click.option("--epi", default=0.3, show_default=True, help="Epicardial fraction of the wall")
+@click.option(
+    "--space",
+    default="P_1",
+    show_default=True,
+    type=click.Choice(list(CELLTYPE_SPACES)),
+    help="Function space of the field",
+)
+def celltype_command(file: Path, endo: float, epi: float, space: str):
+    from .celltype import add_celltype
+
+    comm = MPI.COMM_WORLD
+    path = _geometry_file(file)
+    geo = _read_geometry(comm, path)
+    if geo.file_format == 0:
+        # It has no unit, and the JSON files beside it would be left describing a format-1 file
+        raise click.ClickException(
+            f"{path} is a geometry file of format 0. Convert it into format 1 with "
+            "`geox convert` first, and run celltype on the result"
+        )
+    try:
+        add_celltype(geo, endo=endo, epi=epi, space=space)
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
+    try:
+        geo.save_replacing(path)
+    except RuntimeError as e:
+        raise click.ClickException(str(e)) from e
+    if comm.rank == 0:
+        click.echo(f"Wrote celltype to {file}")
+
+
+app.add_command(check_command)
+app.add_command(celltype_command)
+app.add_command(convert_command)
+app.add_command(export_command)
+app.add_command(inspect_command)
 app.add_command(lv_ellipsoid)
 app.add_command(lv_ellipsoid_2D)
 app.add_command(biv_ellipsoid)

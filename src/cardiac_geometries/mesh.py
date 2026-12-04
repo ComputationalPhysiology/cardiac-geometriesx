@@ -4,8 +4,11 @@ import datetime
 import json
 import math
 import typing
+import warnings
+from collections.abc import Mapping
 from importlib.metadata import metadata
 from pathlib import Path
+from typing import Any
 
 from mpi4py import MPI
 
@@ -16,6 +19,9 @@ from structlog import get_logger
 
 from . import utils
 from .geometry import DEFAULT_IO_BACKEND, Geometry, geometry_path, save_geometry
+from .input_tables import DATA_FIELD_KEYS, check_field_keys
+from .metadata import UNITS
+from .standard import FIBER_NAMES, FIELD_INFO_KEYS
 
 meta = metadata("cardiac-geometriesx")
 __version__ = meta["Version"]
@@ -155,6 +161,12 @@ REUSE_KEYS = (
     "use_burns",
     "score",
 )
+
+
+def _check_unit(unit: str | None) -> None:
+    """Raise `ValueError` for a unit that is given and not one of :data:`UNITS`."""
+    if unit is not None and unit not in UNITS:
+        raise ValueError(f"unit must be one of {', '.join(UNITS)}, got {unit!r}")
 
 
 def _check_reuse(outdir: Path, expected: dict, aha: bool, comm: MPI.Comm) -> None:
@@ -313,8 +325,8 @@ def ukb(
         tracts get the angles from the paper. By default "doste", or "ldrb" for
         clipped meshes, which have no outflow tracts.
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
     aha : bool, optional
         If True, the cell tags are the 17 AHA segments of the LV, the RV free wall
         ("RV") and the LV above the mitral plane ("LVOT"), see
@@ -454,7 +466,9 @@ def ukb(
         mesh_name = outdir / f"{case}.msh"
 
     with dolfinx.common.Timer(TIMER_READ_MESH):
-        gmsh_geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode)
+        gmsh_geometry = utils.gmsh2dolfin(
+            comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
+        )
     info = {
         "mode": mode,
         "std": std,
@@ -508,16 +522,8 @@ def ukb(
         fibers = microstructure._asdict()
 
     with dolfinx.common.Timer(TIMER_SAVE):
-        if system is not None and not fiber_space.startswith("Q"):
-            # Cannot visualize Quadrature spaces yet
-            for k, v in system._asdict().items():
-                if v is None:
-                    continue
-                logger.debug(f"Write {k}: {v}")
-                with dolfinx.io.VTXWriter(comm, outdir / f"{k}-viz.bp", [v], engine="BP4") as vtx:
-                    vtx.write(0.0)
-
         save_geometry(
+            unit="mm",
             path=geometry_path(outdir, io_backend),
             mesh=gmsh_geometry.mesh,
             markers=markers,
@@ -538,6 +544,7 @@ def ukb(
     # geo = Geometry.from_folder(comm=comm, folder=outdir, ghost_mode=ghost_mode)
     # return geo
     return Geometry(
+        unit="mm",
         mesh=gmsh_geometry.mesh,
         markers=markers,
         cfun=cfun,
@@ -573,6 +580,7 @@ def biv_ellipsoid(
     order: int = 1,
     comm: MPI.Comm = MPI.COMM_WORLD,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
+    unit: str = "cm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> Geometry:
     """Create BiV ellipsoidal geometry
@@ -616,8 +624,11 @@ def biv_ellipsoid(
     ghost_mode : dolfinx.mesh.GhostMode, optional
         Ghost mode for the dolfinx mesh, by default dolfinx.mesh.GhostMode.none
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
+    unit : str, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default "cm"
 
     Returns
     -------
@@ -625,6 +636,7 @@ def biv_ellipsoid(
         A Geometry with the mesh, markers, markers functions and fibers.
 
     """
+    _check_unit(unit)
     outdir = Path(outdir)
     mesh_name = outdir / "biv_ellipsoid.msh"
     info = {
@@ -679,7 +691,9 @@ def biv_ellipsoid(
             order=order,
         )
     comm.barrier()
-    geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode)
+    geometry = utils.gmsh2dolfin(
+        comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
+    )
 
     if comm.rank == 0:
         with open(outdir / "markers.json", "w") as f:
@@ -712,6 +726,7 @@ def biv_ellipsoid(
         fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
 
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=geometry.mesh,
         info=info,
@@ -726,6 +741,7 @@ def biv_ellipsoid(
     )
 
     return Geometry(
+        unit=unit,
         mesh=geometry.mesh,
         markers=geometry.markers,
         cfun=geometry.cfun,
@@ -760,6 +776,7 @@ def lv_ellipsoid(
     order: int = 1,
     comm: MPI.Comm = MPI.COMM_WORLD,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> Geometry:
     """Create an LV ellipsoidal geometry
@@ -808,8 +825,11 @@ def lv_ellipsoid(
     ghost_mode : dolfinx.mesh.GhostMode, optional
         Ghost mode for the dolfinx mesh, by default dolfinx.mesh.GhostMode.none
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
+    unit : str, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default "mm"
 
     Returns
     -------
@@ -817,6 +837,7 @@ def lv_ellipsoid(
         A Geometry with the mesh, markers, markers functions and fibers.
 
     """
+    _check_unit(unit)
 
     outdir = Path(outdir)
     mesh_name = outdir / "lv_ellipsoid.msh"
@@ -869,7 +890,9 @@ def lv_ellipsoid(
         )
     comm.barrier()
 
-    geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode)
+    geometry = utils.gmsh2dolfin(
+        comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
+    )
 
     kwargs: dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function | None] = {"cfun": geometry.cfun}
     if aha:
@@ -883,22 +906,6 @@ def lv_ellipsoid(
             dmu_factor=dmu_factor,
         )
         aha_func.name = "Cell tags"
-
-        fname = outdir / "mesh.xdmf"
-        fname.unlink(missing_ok=True)
-        fname.with_suffix(".h5").unlink(missing_ok=True)
-        comm.barrier()
-        from .utils import save_mesh_to_xdmf
-
-        save_mesh_to_xdmf(
-            comm=comm,
-            fname=fname,
-            mesh=geometry.mesh,
-            ct=aha_func,
-            ft=geometry.ffun,
-            et=geometry.efun,
-            vt=geometry.vfun,
-        )
 
         kwargs["cfun"] = aha_func
 
@@ -928,7 +935,6 @@ def lv_ellipsoid(
             r_long_epi=r_long_epi,
             alpha_endo=fiber_angle_endo,
             alpha_epi=fiber_angle_epi,
-            outdir=outdir,
         )
         kwargs["f0"] = system.f0
         kwargs["s0"] = system.s0
@@ -944,6 +950,7 @@ def lv_ellipsoid(
     assert n0 is None or isinstance(n0, dolfinx.fem.Function)
 
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=geometry.mesh,
         markers=markers,
@@ -957,6 +964,7 @@ def lv_ellipsoid(
         n0=n0,
     )
     return Geometry(
+        unit=unit,
         mesh=geometry.mesh,
         markers=geometry.markers,
         cfun=cfun,
@@ -989,6 +997,7 @@ def lv_ellipsoid_2D(
     order: int = 1,
     comm: MPI.Comm = MPI.COMM_WORLD,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> Geometry:
     """Create the meridian of an LV ellipsoid, for axisymmetric problems
@@ -1047,8 +1056,11 @@ def lv_ellipsoid_2D(
     ghost_mode : dolfinx.mesh.GhostMode, optional
         Ghost mode for the dolfinx mesh, by default dolfinx.mesh.GhostMode.none
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
+    unit : str, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default "mm"
 
     Returns
     -------
@@ -1056,6 +1068,7 @@ def lv_ellipsoid_2D(
         A Geometry with the mesh, markers, markers functions and fibers.
 
     """
+    _check_unit(unit)
 
     for name, mu in [
         ("mu_apex_endo", mu_apex_endo),
@@ -1117,7 +1130,9 @@ def lv_ellipsoid_2D(
         )
     comm.barrier()
 
-    geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, gdim=2)
+    geometry = utils.gmsh2dolfin(
+        comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, gdim=2, write_xdmf=False
+    )
 
     if comm.rank == 0:
         with open(outdir / "markers.json", "w") as f:
@@ -1138,12 +1153,12 @@ def lv_ellipsoid_2D(
             r_long_epi=r_long_epi,
             alpha_endo=fiber_angle_endo,
             alpha_epi=fiber_angle_epi,
-            outdir=outdir,
             transmural="analytic",
         )
         f0, s0, n0 = system.f0, system.s0, system.n0
 
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=geometry.mesh,
         markers=geometry.markers,
@@ -1156,6 +1171,7 @@ def lv_ellipsoid_2D(
         n0=n0,
     )
     return Geometry(
+        unit=unit,
         mesh=geometry.mesh,
         markers=geometry.markers,
         cfun=geometry.cfun,
@@ -1176,8 +1192,10 @@ def slab_dolfinx(
     lz: float = 3.0,
     dx: float = 1.0,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> utils.GMshGeometry:
+    _check_unit(unit)
     mesh = dolfinx.mesh.create_box(
         comm,
         [[0.0, 0.0, 0.0], [lx, ly, lz]],
@@ -1225,11 +1243,8 @@ def slab_dolfinx(
         "Z1": (6, 2),
     }
 
-    with dolfinx.io.XDMFFile(comm, outdir / "mesh.xdmf", "w") as xdmf:
-        xdmf.write_mesh(mesh)
-        xdmf.write_meshtags(ft, mesh.geometry)
-
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=mesh,
         markers=markers,
@@ -1264,6 +1279,7 @@ def slab(
     order: int = 1,
     comm: MPI.Comm = MPI.COMM_WORLD,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> Geometry:
     """Create slab geometry
@@ -1300,8 +1316,11 @@ def slab(
     ghost_mode : dolfinx.mesh.GhostMode, optional
         Ghost mode for the dolfinx mesh, by default dolfinx.mesh.GhostMode.none
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
+    unit : str, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default "mm"
 
     Returns
     -------
@@ -1309,6 +1328,7 @@ def slab(
         A Geometry with the mesh, markers, markers functions and fibers.
 
     """
+    _check_unit(unit)
     if use_dolfinx and order != 1:
         raise ValueError("Meshes of higher order are only supported with gmsh (use_dolfinx=False)")
 
@@ -1362,10 +1382,13 @@ def slab(
             dx=dx,
             ghost_mode=ghost_mode,
             io_backend=io_backend,
+            unit=unit,
         )
 
     else:
-        geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode)
+        geometry = utils.gmsh2dolfin(
+            comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
+        )
 
     if comm.rank == 0:
         with open(outdir / "markers.json", "w") as f:
@@ -1383,11 +1406,11 @@ def slab(
             function_space=fiber_space,
             alpha_endo=fiber_angle_endo,
             alpha_epi=fiber_angle_epi,
-            outdir=outdir,
         )
         fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
 
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=geometry.mesh,
         markers=geometry.markers,
@@ -1400,6 +1423,7 @@ def slab(
         n0=fibers.get("n0", None),
     )
     return Geometry(
+        unit=unit,
         mesh=geometry.mesh,
         markers=geometry.markers,
         cfun=geometry.cfun,
@@ -1426,6 +1450,7 @@ def slab_in_bath(
     order: int = 1,
     comm: MPI.Comm = MPI.COMM_WORLD,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
+    unit: str | None = None,
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> Geometry:
     """Create slab geometry
@@ -1458,8 +1483,11 @@ def slab_in_bath(
     ghost_mode : dolfinx.mesh.GhostMode, optional
         Ghost mode for the dolfinx mesh, by default dolfinx.mesh.GhostMode.none
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
+    unit : str | None, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default None: no unit is recorded, and ``geox check`` reports that
 
     Returns
     -------
@@ -1467,6 +1495,10 @@ def slab_in_bath(
         A Geometry with the mesh, markers, markers functions and fibers.
 
     """
+    warnings.warn(
+        "slab_in_bath is deprecated and will be removed", DeprecationWarning, stacklevel=2
+    )
+    _check_unit(unit)
 
     outdir = Path(outdir)
     mesh_name = outdir / "slab_in_bath.msh"
@@ -1508,7 +1540,9 @@ def slab_in_bath(
             order=order,
         )
 
-    geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode)
+    geometry = utils.gmsh2dolfin(
+        comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
+    )
 
     if comm.rank == 0:
         with open(outdir / "markers.json", "w") as f:
@@ -1516,6 +1550,7 @@ def slab_in_bath(
     comm.barrier()
 
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=geometry.mesh,
         markers=geometry.markers,
@@ -1526,6 +1561,7 @@ def slab_in_bath(
         vfun=geometry.vfun,
     )
     return Geometry(
+        unit=unit,
         mesh=geometry.mesh,
         markers=geometry.markers,
         cfun=geometry.cfun,
@@ -1553,6 +1589,7 @@ def cylinder(
     order: int = 1,
     comm: MPI.Comm = MPI.COMM_WORLD,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> Geometry:
     """Create a cylindrical geometry
@@ -1593,8 +1630,11 @@ def cylinder(
     ghost_mode : dolfinx.mesh.GhostMode, optional
         Ghost mode for the dolfinx mesh, by default dolfinx.mesh.GhostMode.none
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
+    unit : str, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default "mm"
 
     Returns
     -------
@@ -1602,6 +1642,7 @@ def cylinder(
         A Geometry with the mesh, markers, markers functions and fibers.
 
     """
+    _check_unit(unit)
 
     outdir = Path(outdir)
     mesh_name = outdir / "cylinder.msh"
@@ -1647,7 +1688,9 @@ def cylinder(
         )
     comm.barrier()
 
-    geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode)
+    geometry = utils.gmsh2dolfin(
+        comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
+    )
 
     if comm.rank == 0:
         with open(outdir / "markers.json", "w") as f:
@@ -1664,11 +1707,11 @@ def cylinder(
             r_outer=r_outer,
             alpha_endo=fiber_angle_endo,
             alpha_epi=fiber_angle_epi,
-            outdir=outdir,
         )
         fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
 
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=geometry.mesh,
         markers=geometry.markers,
@@ -1682,6 +1725,7 @@ def cylinder(
     )
 
     return Geometry(
+        unit=unit,
         mesh=geometry.mesh,
         markers=geometry.markers,
         cfun=geometry.cfun,
@@ -1711,6 +1755,7 @@ def cylinder_elliptical(
     verbose: bool = False,
     order: int = 1,
     comm: MPI.Comm = MPI.COMM_WORLD,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> Geometry:
     """Create a cylindrical geometry
@@ -1749,8 +1794,11 @@ def cylinder_elliptical(
     comm : MPI.Comm, optional
         MPI communicator, by default MPI.COMM_WORLD
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
+    unit : str, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default "mm"
 
     Returns
     -------
@@ -1758,6 +1806,7 @@ def cylinder_elliptical(
         A Geometry with the mesh, markers, markers functions and fibers.
 
     """
+    _check_unit(unit)
 
     outdir = Path(outdir)
     mesh_name = outdir / "cylinder.msh"
@@ -1802,7 +1851,7 @@ def cylinder_elliptical(
         )
     comm.barrier()
 
-    geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name)
+    geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, write_xdmf=False)
 
     if comm.rank == 0:
         with open(outdir / "markers.json", "w") as f:
@@ -1821,12 +1870,12 @@ def cylinder_elliptical(
             r_outer_y=r_outer_y,
             alpha_endo=fiber_angle_endo,
             alpha_epi=fiber_angle_epi,
-            outdir=outdir,
         )
 
         fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
 
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=geometry.mesh,
         markers=geometry.markers,
@@ -1839,7 +1888,7 @@ def cylinder_elliptical(
         n0=fibers.get("n0", None),
     )
 
-    geo = Geometry.from_folder(comm=comm, folder=outdir)
+    geo = Geometry.from_file(comm=comm, path=geometry_path(outdir, io_backend))
 
     return geo
 
@@ -1862,6 +1911,7 @@ def cylinder_racetrack(
     order: int = 1,
     comm: MPI.Comm = MPI.COMM_WORLD,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> Geometry:
     """Create a racetrack-shaped thick cylindrical shell mesh using GMSH.
@@ -1909,8 +1959,11 @@ def cylinder_racetrack(
     ghost_mode : dolfinx.mesh.GhostMode, optional
         Ghost mode for the dolfinx mesh, by default dolfinx.mesh.GhostMode.none
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
+    unit : str, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default "mm"
 
     Returns
     -------
@@ -1918,6 +1971,7 @@ def cylinder_racetrack(
         A Geometry with the mesh, markers, markers functions and fibers.
 
     """
+    _check_unit(unit)
 
     outdir = Path(outdir)
     mesh_name = outdir / "cylinder_racetrack.msh"
@@ -1967,7 +2021,9 @@ def cylinder_racetrack(
 
     comm.barrier()
 
-    geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode)
+    geometry = utils.gmsh2dolfin(
+        comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
+    )
 
     if comm.rank == 0:
         with open(outdir / "markers.json", "w") as f:
@@ -1984,12 +2040,12 @@ def cylinder_racetrack(
             r_outer=r_outer,
             alpha_endo=fiber_angle_endo,
             alpha_epi=fiber_angle_epi,
-            outdir=outdir,
         )
 
         fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
 
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=geometry.mesh,
         markers=geometry.markers,
@@ -2003,6 +2059,7 @@ def cylinder_racetrack(
     )
 
     return Geometry(
+        unit=unit,
         mesh=geometry.mesh,
         markers=geometry.markers,
         cfun=geometry.cfun,
@@ -2036,6 +2093,7 @@ def cylinder_D_shaped(
     order: int = 1,
     comm: MPI.Comm = MPI.COMM_WORLD,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
+    unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
 ) -> Geometry:
     """Create a D-shaped thick cylindrical shell mesh using GMSH.
@@ -2087,8 +2145,11 @@ def cylinder_D_shaped(
     ghost_mode : dolfinx.mesh.GhostMode, optional
         Ghost mode for the dolfinx mesh, by default dolfinx.mesh.GhostMode.none
     io_backend : str, optional
-        io4dolfinx backend used to write the geometry, "adios2" (``geometry.bp``)
-        or "h5py" (``geometry.h5``), by default "adios2"
+        io4dolfinx backend used to write the geometry, "h5py" (``geometry.h5``)
+        or "adios2" (``geometry.bp``), by default "h5py"
+    unit : str, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default "mm"
 
     Returns
     -------
@@ -2096,6 +2157,7 @@ def cylinder_D_shaped(
         A Geometry with the mesh, markers, markers functions and fibers.
 
     """
+    _check_unit(unit)
 
     outdir = Path(outdir)
     mesh_name = outdir / "cylinder_D_shaped.msh"
@@ -2164,7 +2226,9 @@ def cylinder_D_shaped(
 
     comm.barrier()
 
-    geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode)
+    geometry = utils.gmsh2dolfin(
+        comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
+    )
 
     if comm.rank == 0:
         with open(outdir / "markers.json", "w") as f:
@@ -2181,12 +2245,12 @@ def cylinder_D_shaped(
             r_outer=r_outer,
             alpha_endo=fiber_angle_endo,
             alpha_epi=fiber_angle_epi,
-            outdir=outdir,
         )
 
         fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
 
     save_geometry(
+        unit=unit,
         path=geometry_path(outdir, io_backend),
         mesh=geometry.mesh,
         markers=geometry.markers,
@@ -2200,6 +2264,7 @@ def cylinder_D_shaped(
     )
 
     return Geometry(
+        unit=unit,
         mesh=geometry.mesh,
         markers=geometry.markers,
         cfun=geometry.cfun,
@@ -2236,6 +2301,120 @@ def _read_surfaces(surfaces: dict, scale: float) -> dict[str, tuple[np.ndarray, 
     return out
 
 
+def _cell_regions(
+    volume: Path,
+    cell_tags: str,
+    cell_names: Mapping[int, str] | None,
+    mesh: dolfinx.mesh.Mesh,
+    arrays: tuple[list[str], list[str]],
+    markers: dict[str, tuple[int, int]],
+) -> np.ndarray:
+    """The tag of each owned cell from the cell-data array `cell_tags`; adds the names of the
+    tags to `markers` (replacing ``Wall``)."""
+    comm = mesh.comm
+    if cell_tags not in arrays[1]:
+        raise ValueError(
+            f"cell_tags: {cell_tags!r} is not cell data of the volume. Its cell data are "
+            f"{', '.join(arrays[1]) or 'none'}"
+        )
+    f = _read_array(volume, cell_tags, mesh, arrays, "cell_tags")
+    if f.function_space.value_size != 1:
+        raise ValueError(f"cell_tags: {cell_tags!r} has several components; tags are one integer")
+    n = mesh.topology.index_map(mesh.topology.dim).size_local
+    raw = np.asarray(f.x.array[:n], dtype=float)
+    if comm.allreduce(bool(np.any(raw != np.round(raw))), op=MPI.LOR):
+        raise ValueError(f"cell_tags: {cell_tags!r} holds values that are not integer")
+    values = np.round(raw).astype(np.int32)
+    present = sorted(set().union(*comm.allgather(set(values.tolist()))))
+    names = {int(t): str(n) for t, n in (cell_names or {}).items()}
+    unnamed = [t for t in present if t not in names]
+    if unnamed or not cell_names:
+        raise ValueError(
+            f"cell_names has no name for the tag(s) {', '.join(map(str, unnamed))} of "
+            f"{cell_tags!r}; the tags are {', '.join(map(str, present))}"
+        )
+    taken = {n for n, (_, dim) in markers.items() if dim == 2}
+    clash = sorted(set(names.values()) & taken)
+    if clash or len(set(names.values())) != len(names):
+        raise ValueError(f"cell_names {names} repeat a name or use a facet marker {clash}")
+    for name in [k for k, (_, dim) in markers.items() if dim == 3]:
+        del markers[name]
+    markers.update({name: (tag, 3) for tag, name in names.items()})
+    return values
+
+
+def _array_names(volume: Path, comm: MPI.Comm) -> tuple[list[str], list[str]]:
+    """The names of the point data and of the cell data in `volume`, read on rank 0."""
+    import pyvista
+
+    names: tuple[list[str], list[str]] | Exception | None = None
+    if comm.rank == 0:
+        try:
+            grid = pyvista.read(volume)
+            names = (list(grid.point_data), list(grid.cell_data))
+        except Exception as e:
+            names = e
+    names = comm.bcast(names, root=0)
+    if isinstance(names, Exception):
+        raise names
+    assert names is not None
+    return names
+
+
+def _no_array(what: str, name: str, arrays: tuple[list[str], list[str]]) -> ValueError:
+    return ValueError(
+        f"{what}: the volume has no array {name!r}. Its point data are "
+        f"{', '.join(arrays[0]) or 'none'}; its cell data are {', '.join(arrays[1]) or 'none'}"
+    )
+
+
+def _read_array(
+    volume: Path,
+    name: str,
+    mesh: dolfinx.mesh.Mesh,
+    arrays: tuple[list[str], list[str]],
+    what: str,
+) -> dolfinx.fem.Function:
+    """The point data (P1) or cell data (DG0) `name` of `volume` as a Function on `mesh`.
+
+    Both go by the file's own ordering of its points and cells, which `scale` does not change.
+    """
+    import io4dolfinx
+
+    if name in arrays[0]:
+        reader = io4dolfinx.read_point_data
+    elif name in arrays[1]:
+        reader = io4dolfinx.read_cell_data
+    else:
+        raise _no_array(what, name, arrays)
+    return reader(Path(volume), name, mesh, backend="pyvista")
+
+
+def _check_volume_data(
+    cell_tags: str | None,
+    cell_names: Mapping[int, str] | None,
+    fibers: Mapping[str, str] | None,
+    fields: Mapping[str, Mapping[str, Any]] | None,
+    create_fibers: bool,
+) -> None:
+    """The refusals that need no file."""
+    if cell_names and cell_tags is None:
+        raise ValueError("cell_names needs cell_tags, the cell-data array holding the tags")
+    if fibers and create_fibers:
+        raise ValueError("Give either fibers (read from the volume) or create_fibers, not both")
+    unknown = sorted(set(fibers or {}) - set(FIBER_NAMES))
+    if unknown:
+        raise ValueError(
+            f"fibers has {', '.join(map(repr, unknown))}; the names are {', '.join(FIBER_NAMES)}"
+        )
+    for name, entry in (fields or {}).items():
+        check_field_keys(name, entry, DATA_FIELD_KEYS, "fields")
+        if "array" not in entry:
+            raise ValueError(f"field {name!r} lacks array")
+        if not any(k in entry for k in FIELD_INFO_KEYS):
+            raise ValueError(f"field {name!r} needs one of {', '.join(FIELD_INFO_KEYS)}")
+
+
 def from_volume(
     outdir: str | Path,
     volume,
@@ -2250,8 +2429,13 @@ def from_volume(
     fiber_space: str = "P_1",
     fiber_angle_endo: float = 60.0,
     fiber_angle_epi: float = -60.0,
+    unit: str | None = None,
     io_backend: str = DEFAULT_IO_BACKEND,
     petsc_options: dict | None = None,
+    cell_tags: str | None = None,
+    cell_names: Mapping[int, str] | None = None,
+    fibers: Mapping[str, str] | None = None,
+    fields: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> Geometry:
     """A geometry from a tetrahedral volume mesh and labelled boundary surfaces, e.g. a patient
     mesh made with another tool.
@@ -2294,6 +2478,25 @@ def from_volume(
         io4dolfinx backend for the saved geometry
     petsc_options : dict, optional
         PETSc options for the Laplace solves of the fiber method (fenicsx-ldrb's default if None)
+    cell_tags : str | None
+        A cell-data array of integer tags. Without it every cell is ``Wall`` (1)
+    cell_names : Mapping[int, str] | None
+        The name of each tag in ``cell_tags``; every tag in the data needs one. Use the names of
+        the cell regions of the standard (``LV_WALL``, ``MITRAL_VALVE``, ``Bath``, …)
+    fibers : Mapping[str, str] | None
+        ``{"f0": array, "s0": array, "n0": array}``, names of arrays in the volume read instead of
+        computed (``check`` wants ``f0`` and ``s0`` together). Point data stay on P1 and cell
+        data on DG0; they are not normalised, so :func:`cardiac_geometries.check.check` reports
+        a deviation. Excludes ``create_fibers``
+    fields : Mapping[str, Mapping[str, Any]] | None
+        ``{name: {"array": array, "unit": ..., "values": ..., "description": ...}}``: arrays
+        copied in as fields, at least one of ``unit``, ``values`` and ``description`` each
+
+    The arrays of the volume are matched to the mesh by the file's own point and cell order, so
+    ``scale`` cannot move them.
+    unit : str | None, optional
+        Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
+        records, by default None: no unit is recorded, and ``geox check`` reports that
 
     Returns
     -------
@@ -2302,12 +2505,16 @@ def from_volume(
 
     The stages are timed with the dolfinx timers in ``FROM_VOLUME_TIMERS``.
     """
+    if unit is None:
+        raise ValueError(f"from_volume needs unit= (one of {', '.join(UNITS)})")
+    _check_unit(unit)
     import io4dolfinx
 
     from .labelled import check_labels, label_facets, marker_ids
 
     if (surfaces is None) == (rule is None):
         raise ValueError("Give exactly one of surfaces and rule")
+    _check_volume_data(cell_tags, cell_names, fibers, fields, create_fibers)
     outdir = Path(outdir)
     if comm.rank == 0:
         outdir.mkdir(parents=True, exist_ok=True)
@@ -2333,6 +2540,16 @@ def from_volume(
         raise ImportError(
             "Reading the volume needs pyvista: pip install cardiac-geometriesx[pyvista]"
         ) from e
+    arrays = _array_names(Path(volume), comm)
+    wanted = (
+        ([("cell_tags", cell_tags)] if cell_tags else [])
+        + [(f"fibers[{k}]", v) for k, v in (fibers or {}).items()]
+        + [(f"fields[{k}]", v["array"]) for k, v in (fields or {}).items()]
+        + [("rule_data", n) for n in (rule_data or [])]
+    )
+    for what, name in wanted:
+        if name not in arrays[0] and name not in arrays[1]:
+            raise _no_array(what, name, arrays)
     # Double precision whatever the file stores (e.g. legacy VTK in float32): the fiber methods
     # need it
     with dolfinx.common.Timer(TIMER_READ_VOLUME):
@@ -2342,6 +2559,25 @@ def from_volume(
     if mesh.topology.cell_name() != "tetrahedron":
         raise ValueError(f"The volume must be a tetrahedral mesh, got {mesh.topology.cell_name()}")
     mesh.geometry.x[:] *= scale
+
+    microstructure_fibers: dict = {}
+    if fibers:
+        with dolfinx.common.Timer(TIMER_READ_POINT_DATA):
+            microstructure_fibers = {
+                k: _read_array(volume, name, mesh, arrays, f"fibers[{k}]")
+                for k, name in fibers.items()
+            }
+        for k, f in microstructure_fibers.items():
+            if f.function_space.value_size != 3:
+                raise ValueError(
+                    f"fibers[{k}]: {fibers[k]!r} has shape {tuple(f.function_space.value_shape)}, "
+                    "a fibre needs 3 components"
+                )
+    additional_data: dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function] = {}
+    additional_data_info: dict[str, dict[str, Any]] = {}
+    for name, entry in (fields or {}).items():
+        additional_data[name] = _read_array(volume, entry["array"], mesh, arrays, f"fields[{name}]")
+        additional_data_info[name] = {k: entry[k] for k in FIELD_INFO_KEYS if k in entry}
 
     tdim = mesh.topology.dim
     mesh.topology.create_connectivity(tdim - 1, tdim)
@@ -2373,9 +2609,11 @@ def from_volume(
     order = np.argsort(facets)
     ffun = dolfinx.mesh.meshtags(mesh, tdim - 1, facets[order], values[order])
     cells = np.arange(mesh.topology.index_map(tdim).size_local, dtype=np.int32)
-    cfun = dolfinx.mesh.meshtags(
-        mesh, tdim, cells, np.full(len(cells), markers["Wall"][0], np.int32)
-    )
+    if cell_tags is None:
+        cell_values = np.full(len(cells), markers["Wall"][0], np.int32)
+    else:
+        cell_values = _cell_regions(volume, cell_tags, cell_names, mesh, arrays, markers)
+    cfun = dolfinx.mesh.meshtags(mesh, tdim, cells, cell_values)
     ffun.name, cfun.name = "Facet tags", "Cell tags"
     info = {
         "mesh_type": "from_volume",
@@ -2383,6 +2621,9 @@ def from_volume(
         "rule_data": list(rule_data or []),
         "scale": scale,
         "tol": tol,
+        "cell_tags": cell_tags,
+        "fibers": dict(fibers) if fibers else None,
+        "fields": {k: v["array"] for k, v in (fields or {}).items()} or None,
         "fiber_method": fiber_method if create_fibers else None,
         "fiber_space": fiber_space,
         "fiber_angle_endo": fiber_angle_endo,
@@ -2394,7 +2635,6 @@ def from_volume(
         (outdir / "markers.json").write_text(json.dumps(markers, default=utils.json_serial))
         (outdir / "info.json").write_text(json.dumps(info, default=utils.json_serial))
 
-    fibers: dict = {}
     if create_fibers:
         from .fibers import ldrb_fibers
 
@@ -2417,10 +2657,11 @@ def from_volume(
                 petsc_options=petsc_options,
                 **angles,
             )
-        fibers = microstructure._asdict()
+        microstructure_fibers = microstructure._asdict()
 
     with dolfinx.common.Timer(TIMER_SAVE):
         save_geometry(
+            unit=unit,
             path=geometry_path(outdir, io_backend),
             mesh=mesh,
             markers=markers,
@@ -2429,19 +2670,24 @@ def from_volume(
             ffun=ffun,
             efun=None,
             vfun=None,
-            f0=fibers.get("f0", None),
-            s0=fibers.get("s0", None),
-            n0=fibers.get("n0", None),
+            f0=microstructure_fibers.get("f0", None),
+            s0=microstructure_fibers.get("s0", None),
+            n0=microstructure_fibers.get("n0", None),
+            additional_data=additional_data,
+            additional_data_info=additional_data_info,
         )
     return Geometry(
+        unit=unit,
         mesh=mesh,
         markers=markers,
         cfun=cfun,
         ffun=ffun,
         efun=None,
         vfun=None,
-        f0=fibers.get("f0", None),
-        s0=fibers.get("s0", None),
-        n0=fibers.get("n0", None),
+        f0=microstructure_fibers.get("f0", None),
+        s0=microstructure_fibers.get("s0", None),
+        n0=microstructure_fibers.get("n0", None),
         info=info,
+        additional_data=additional_data,
+        additional_data_info=additional_data_info,
     )

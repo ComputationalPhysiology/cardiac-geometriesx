@@ -53,7 +53,7 @@ def test_ukb_regions_timer_only_with_aha(tmp_path):
 def test_ukb_save_writes_json_after_fibers(tmp_path):
     path = shared_path(tmp_path)
     mesh.ukb(path, create_fibers=True, **CHAR_LENGTH)
-    viz = (path / "f0-viz.bp").stat().st_mtime
+    viz = (path / "geometry.h5").stat().st_mtime
     assert (path / "markers.json").stat().st_mtime >= viz
     assert (path / "info.json").stat().st_mtime >= viz
 

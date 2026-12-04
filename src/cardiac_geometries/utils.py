@@ -1,6 +1,7 @@
 import tempfile
 import typing
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from enum import IntEnum
 from functools import lru_cache
 from pathlib import Path
@@ -74,22 +75,21 @@ def space_from_string(
     return dolfinx.fem.functionspace(mesh, el)
 
 
-def element2array(el: basix.ufl._BlockedElement) -> np.ndarray:
+def element2array(el: basix.ufl._ElementBase) -> np.ndarray:
+    """The element `el` as an array: its family, cell type, degree and whether it is
+    discontinuous, then the rank of its value shape and the shape's extents (``0`` for a
+    scalar, ``1, 3`` for a 3-vector). :func:`array2element` reads it back."""
+    shape = tuple(int(n) for n in el.reference_value_shape)
     if el.family_name in quads:
-        return np.array(
-            [QUADNR, int(el.cell_type), int(el.degree), 0],
-            dtype=np.uint8,
-        )
+        head = [QUADNR, int(el.cell_type), int(el.degree), 0]
     else:
-        return np.array(
-            [
-                int(el.basix_element.family),
-                int(el.cell_type),
-                int(el.degree),
-                int(el.basix_element.discontinuous),
-            ],
-            dtype=np.uint8,
-        )
+        head = [
+            int(el.basix_element.family),
+            int(el.cell_type),
+            int(el.degree),
+            int(el.basix_element.discontinuous),
+        ]
+    return np.array([*head, len(shape), *shape], dtype=np.uint8)
 
 
 _E = typing.TypeVar("_E", bound=IntEnum)
@@ -103,23 +103,24 @@ def number2Enum(num: int, enum: Iterable[_E]) -> _E:
 
 
 def array2element(arr: np.ndarray) -> basix.ufl._ElementBase:
+    """The element that :func:`element2array` wrote as `arr`. An array of four entries,
+    written before the value shape was recorded, is a 3-vector."""
     cell_type = number2Enum(arr[1], basix.CellType)
     degree = int(arr[2])
     discontinuous = bool(arr[3])
+    shape = (3,) if len(arr) == 4 else tuple(int(n) for n in arr[5 : 5 + int(arr[4])])
     if arr[0] == QUADNR:
         return basix.ufl.quadrature_element(
-            scheme="default", degree=degree, value_shape=(3,), cell=cell_type
+            scheme="default", degree=degree, value_shape=shape, cell=cell_type
         )
     else:
         family = number2Enum(arr[0], basix.ElementFamily)
-
-        # TODO: Shape is hardcoded to (3,) for now, but this should also be stored
         return basix.ufl.element(
             family=family,
             cell=cell_type,
             degree=degree,
             discontinuous=discontinuous,
-            shape=(3,),
+            shape=shape,
             lagrange_variant=basix.LagrangeVariant.unset,
         )
 
@@ -137,6 +138,14 @@ def handle_mesh_name(mesh_name: str = "") -> Path:
 
 
 def json_serial(obj):
+    """``default=`` of ``json.dump``: numpy integers, floats and bools stay numbers, arrays
+    become lists, and anything else is written as its string."""
+    if isinstance(obj, np.bool_):
+        return bool(obj)
+    if isinstance(obj, np.integer):
+        return int(obj)
+    if isinstance(obj, np.floating):
+        return float(obj)
     if isinstance(obj, (np.ndarray)):
         return obj.tolist()
     else:
@@ -192,6 +201,7 @@ def gmsh2dolfin(
     rank: int = 0,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     gdim: int = 3,
+    write_xdmf: bool = True,
 ) -> GMshGeometry:
     logger.debug(f"Convert file {msh_file} to dolfin")
     outdir = Path(msh_file).parent
@@ -257,7 +267,8 @@ def gmsh2dolfin(
         et.name = "Edge tags"
     vt.name = "Vertex tags"
 
-    save_mesh_to_xdmf(comm, outdir / "mesh.xdmf", mesh, ct, ft, et, vt)
+    if write_xdmf:
+        save_mesh_to_xdmf(comm, outdir / "mesh.xdmf", mesh, ct, ft, et, vt)
 
     return GMshGeometry(mesh, ct, ft, et, vt, markers)
 
@@ -337,6 +348,17 @@ def transfer_to_parent(
     return u
 
 
+@contextmanager
+def _named(obj, name: str):
+    """`obj` (a mesh or tags) under `name` for the duration, then under its own name again."""
+    own = obj.name
+    obj.name = name
+    try:
+        yield obj
+    finally:
+        obj.name = own
+
+
 def save_mesh_to_xdmf(
     comm: MPI.Comm,
     fname: Path,
@@ -346,6 +368,12 @@ def save_mesh_to_xdmf(
     et: dolfinx.mesh.MeshTags | None,
     vt: dolfinx.mesh.MeshTags | None,
 ):
+    """Write `mesh` and its tags to the XDMF file `fname`, as :func:`read_mesh` reads them.
+
+    The mesh is written as ``Mesh`` and the tags as ``Cell tags``, ``Facet tags``, ``Edge tags``
+    and ``Vertex tags``, whatever their own names, which are kept: tags made with dolfinx's
+    default name all share it, and would overwrite each other's data in the file.
+    """
     domain = mesh.ufl_domain()
     assert domain is not None
     if domain.ufl_coordinate_element().degree > 2:
@@ -353,36 +381,17 @@ def save_mesh_to_xdmf(
         logger.info(f"Skip saving {fname}: XDMF only supports meshes of order at most 2")
         return
     tdim = mesh.topology.dim
-    # Save tags to xdmf
-    with dolfinx.io.XDMFFile(comm, fname, "w") as xdmf:
+    names = {dim: name for _, name, dim in tag_dimensions(tdim)}
+    with dolfinx.io.XDMFFile(comm, fname, "w") as xdmf, _named(mesh, "Mesh"):
         xdmf.write_mesh(mesh)
-        if ct is not None:
-            xdmf.write_meshtags(
-                ct,
-                mesh.geometry,
-                geometry_xpath=f"/Xdmf/Domain/Grid[@Name='{mesh.name}']/Geometry",
-            )
-        if ft is not None:
-            mesh.topology.create_connectivity(ft.dim, tdim)
-            xdmf.write_meshtags(
-                ft,
-                mesh.geometry,
-                geometry_xpath=f"/Xdmf/Domain/Grid[@Name='{mesh.name}']/Geometry",
-            )
-        if et is not None:
-            mesh.topology.create_connectivity(et.dim, tdim)
-            xdmf.write_meshtags(
-                et,
-                mesh.geometry,
-                geometry_xpath=f"/Xdmf/Domain/Grid[@Name='{mesh.name}']/Geometry",
-            )
-        if vt is not None:
-            mesh.topology.create_connectivity(vt.dim, tdim)
-            xdmf.write_meshtags(
-                vt,
-                mesh.geometry,
-                geometry_xpath=f"/Xdmf/Domain/Grid[@Name='{mesh.name}']/Geometry",
-            )
+        for tags in (ct, ft, et, vt):
+            if tags is None:
+                continue
+            mesh.topology.create_connectivity(tags.dim, tdim)
+            with _named(tags, names[tags.dim]):
+                xdmf.write_meshtags(
+                    tags, mesh.geometry, geometry_xpath="/Xdmf/Domain/Grid[@Name='Mesh']/Geometry"
+                )
 
 
 def create_xdmf_pointcloud(filename: Path, us: typing.Sequence[dolfinx.fem.Function]) -> None:

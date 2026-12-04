@@ -53,7 +53,7 @@ ukb.cli.main([
 mesh_name = outdir / "ED.msh"
 # Convert mesh to dolfinx
 comm = MPI.COMM_WORLD
-geometry = cg.utils.gmsh2dolfin(comm=comm, msh_file=mesh_name)
+geometry = cg.utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, write_xdmf=False)
 
 # Now we can plot the mesh
 
@@ -122,15 +122,6 @@ if not pyvista.OFF_SCREEN:
 else:
     figure = p.screenshot("new_facet_tags_ukb.png")
 
-# Let us also save the mesh and  markers so that we can inspect them later. Let us save them in a adios2 file called `geometry.bp`
-
-cg.geometry.save_geometry(
-    path=outdir / "geometry.bp",
-    mesh=geometry.mesh,
-    markers=geometry.markers,
-    ffun=ffun,
-)
-
 # Now let us combine the markers as well so that they align with the markers needed in
 # fenicsx-ldrb, where the valves together make up the base
 
@@ -157,10 +148,28 @@ system = ldrb.dolfinx_ldrb(
     fiber_space=fiber_space,
 )
 
-# and save them in the same file
+# and save everything in one geometry file, `geometry.h5`. The file holds the mesh, the cell tags,
+# the facet tags with the valves combined into the `BASE`, and the fibers. It also records the
+# markers and the unit, which for the UKB atlas is millimetres. The `ffun` we made above numbers the
+# facets 1 to 4 in the order of `entities`, so the markers must say so.
 
-cg.fibers.utils.save_microstructure(
-    mesh=geometry.mesh, functions=(system.f0, system.s0, system.n0), path=outdir / "geometry.bp"
+new_markers = {
+    "LV_ENDO": (1, 2),
+    "RV_ENDO": (2, 2),
+    "EPI": (3, 2),
+    "BASE": (4, 2),
+    **{name: value for name, value in geometry.markers.items() if value[1] == 3},
+}
+cg.geometry.save_geometry(
+    path=outdir / "geometry.h5",
+    mesh=geometry.mesh,
+    markers=new_markers,
+    cfun=geometry.cfun,
+    ffun=ffun,
+    f0=system.f0,
+    s0=system.s0,
+    n0=system.n0,
+    unit="mm",
 )
 
 # Let us also plot the fibers
@@ -184,9 +193,10 @@ if not pyvista.OFF_SCREEN:
 else:
     fig_as_array = plotter.screenshot("fiber_ukb.png")
 
-# You should now be able to load the geometry and the fibers using the following code
+# You should now be able to load the geometry, its unit and the fibers using the following code
 
-geo = cg.geometry.Geometry.from_folder(comm=comm, folder=outdir)
+geo = cg.geometry.Geometry.from_file(comm, outdir / "geometry.h5")
+print(geo.unit, geo.markers)
 
 
 # We have also implemented a wrapper around the `ukb-atlas` package that allows you to generate the

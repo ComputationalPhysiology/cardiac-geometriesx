@@ -208,54 +208,6 @@ from cardiac_geometries import cli  # noqa: E402
 from cardiac_geometries.geometry import Geometry  # noqa: E402
 
 
-def make_shell(path):
-    """A tetrahedral shell written as volume.vtu and one .ply per surface (rank 0), with pyvista."""
-    import gmsh
-    import pyvista
-
-    gmsh.initialize()
-    gmsh.option.setNumber("General.Terminal", 0)
-    gmsh.model.add("shell")
-    outer = gmsh.model.occ.addSphere(0, 0, 0, 2.0)
-    inner = gmsh.model.occ.addSphere(0, 0, 0, 1.0)
-    shell, _ = gmsh.model.occ.cut([(3, outer)], [(3, inner)])
-    top = gmsh.model.occ.addBox(-3, -3, 0.5, 6, 6, 3)
-    gmsh.model.occ.cut(shell, [(3, top)])
-    gmsh.model.occ.synchronize()
-    gmsh.option.setNumber("Mesh.CharacteristicLengthMax", 0.35)
-    gmsh.model.mesh.generate(3)
-    tags, coords, _ = gmsh.model.mesh.getNodes()
-    points = coords.reshape(-1, 3)
-    index = np.empty(int(tags.max()) + 1, dtype=np.int64)
-    index[tags.astype(np.int64)] = np.arange(len(tags))
-    _, nodes = gmsh.model.mesh.getElementsByType(4)
-    gmsh.finalize()
-    tets = index[nodes.astype(np.int64)].reshape(-1, 4)
-    grid = pyvista.UnstructuredGrid({pyvista.CellType.TETRA: tets}, points)
-    grid.point_data["height"] = points[:, 2]
-    grid.save(path / "volume.vtu")
-    faces = labelled.boundary_faces(tets)
-    centre = points[faces].mean(axis=1)
-    radius = np.linalg.norm(centre, axis=1)
-    names = np.where(
-        np.isclose(centre[:, 2], 0.5, atol=1e-8),
-        "BASE",
-        np.where(radius < 1.5, "LV_ENDO", "EPI"),
-    )
-    files = {}
-    for name in ("LV_ENDO", "EPI", "BASE"):
-        files[name] = path / f"{name.lower()}.ply"
-        pyvista.PolyData.from_regular_faces(points, faces[names == name]).save(files[name])
-    return path / "volume.vtu", files, {n: int(np.sum(names == n)) for n in files}
-
-
-@pytest.fixture(scope="module")
-def shell(tmp_path_factory):
-    path = MPI.COMM_WORLD.bcast(tmp_path_factory.mktemp("shell"), root=0)
-    result = make_shell(path) if MPI.COMM_WORLD.rank == 0 else None
-    return MPI.COMM_WORLD.bcast(result, root=0)
-
-
 def facet_counts(geo):
     out = {}
     for name, (marker, dim) in geo.markers.items():
@@ -271,7 +223,9 @@ def facet_counts(geo):
 
 def test_from_volume_markers(shell, tmp_path):
     volume, surfaces, expected = shell
-    geo = cgmesh.from_volume(MPI.COMM_WORLD.bcast(tmp_path, root=0), volume, surfaces=surfaces)
+    geo = cgmesh.from_volume(
+        MPI.COMM_WORLD.bcast(tmp_path, root=0), volume, surfaces=surfaces, unit="mm"
+    )
     assert facet_counts(geo) == expected
     assert geo.markers["LV_ENDO"] == (1, 2) and geo.markers["EPI"] == (3, 2)
     assert geo.markers["BASE"] == (4, 2)
@@ -288,7 +242,7 @@ def test_from_volume_rule_data(shell, tmp_path):
         return np.where(base, "BASE", np.where(radius < 1.5, "LV_ENDO", "EPI"))
 
     geo = cgmesh.from_volume(
-        MPI.COMM_WORLD.bcast(tmp_path, root=0), volume, rule=rule, rule_data=["height"]
+        MPI.COMM_WORLD.bcast(tmp_path, root=0), volume, rule=rule, rule_data=["height"], unit="mm"
     )
     assert facet_counts(geo) == expected
 
@@ -296,7 +250,7 @@ def test_from_volume_rule_data(shell, tmp_path):
 def test_from_volume_scale(shell, tmp_path):
     volume, surfaces, _ = shell
     geo = cgmesh.from_volume(
-        MPI.COMM_WORLD.bcast(tmp_path, root=0), volume, surfaces=surfaces, scale=1e-3
+        MPI.COMM_WORLD.bcast(tmp_path, root=0), volume, surfaces=surfaces, scale=1e-3, unit="mm"
     )
     x = geo.mesh.geometry.x
     top = geo.mesh.comm.allreduce(float(x[:, 2].max()) if len(x) else -np.inf, op=MPI.MAX)
@@ -306,7 +260,11 @@ def test_from_volume_scale(shell, tmp_path):
 def test_from_volume_fibers_bayer(shell, tmp_path):
     volume, surfaces, _ = shell
     geo = cgmesh.from_volume(
-        MPI.COMM_WORLD.bcast(tmp_path, root=0), volume, surfaces=surfaces, create_fibers=True
+        MPI.COMM_WORLD.bcast(tmp_path, root=0),
+        volume,
+        surfaces=surfaces,
+        unit="mm",
+        create_fibers=True,
     )
     f = geo.f0.x.array.reshape(-1, 3)
     assert np.all(np.isfinite(f))
@@ -320,6 +278,7 @@ def test_from_volume_doste_needs_valves(shell, tmp_path):
             MPI.COMM_WORLD.bcast(tmp_path, root=0),
             volume,
             surfaces=surfaces,
+            unit="mm",
             create_fibers=True,
             fiber_method="doste",
         )
@@ -328,8 +287,8 @@ def test_from_volume_doste_needs_valves(shell, tmp_path):
 def test_from_volume_roundtrip(shell, tmp_path):
     volume, surfaces, expected = shell
     path = MPI.COMM_WORLD.bcast(tmp_path, root=0)
-    geo = cgmesh.from_volume(path, volume, surfaces=surfaces, create_fibers=True)
-    loaded = Geometry.from_folder(comm=MPI.COMM_WORLD, folder=path)
+    geo = cgmesh.from_volume(path, volume, surfaces=surfaces, unit="mm", create_fibers=True)
+    loaded = Geometry.from_file(MPI.COMM_WORLD, path / "geometry.h5")
     assert {k: tuple(v) for k, v in loaded.markers.items()} == {
         k: tuple(v) for k, v in geo.markers.items()
     }
@@ -353,7 +312,7 @@ import numpy as np
 from cardiac_geometries import mesh
 out = Path({str(tmp_path)!r}) / f"run{{MPI.COMM_WORLD.size}}"
 surfaces = {{k: Path(v) for k, v in {json.dumps({k: str(v) for k, v in surfaces.items()})}.items()}}
-geo = mesh.from_volume(out, Path({str(volume)!r}), surfaces=surfaces)
+geo = mesh.from_volume(out, Path({str(volume)!r}), surfaces=surfaces, unit="mm")
 n = geo.mesh.topology.index_map(2).size_local
 counts = {{name: geo.mesh.comm.allreduce(int(np.sum(geo.ffun.indices[geo.ffun.values == m] < n)))
           for name, (m, d) in geo.markers.items() if d == 2}}
@@ -377,9 +336,9 @@ def test_cli_from_volume(shell, tmp_path):
     args = [str(path / "out"), str(volume)]
     for name, file in surfaces.items():
         args += ["--surface", f"{name}={file}"]
-    res = CliRunner().invoke(cli.app, ["from-volume", *args])
+    res = CliRunner().invoke(cli.app, ["from-volume", *args, "--unit", "mm"])
     assert res.exit_code == 0, res.output
-    geo = Geometry.from_folder(comm=MPI.COMM_WORLD, folder=path / "out")
+    geo = Geometry.from_file(MPI.COMM_WORLD, path / "out" / "geometry.h5")
     assert facet_counts(geo) == expected
 
 
@@ -387,7 +346,9 @@ def test_from_volume_needs_pyvista_message(shell, tmp_path, monkeypatch):
     volume, surfaces, _ = shell
     monkeypatch.setitem(sys.modules, "pyvista", None)
     with pytest.raises(ImportError, match="cardiac-geometriesx\\[pyvista\\]"):
-        cgmesh.from_volume(MPI.COMM_WORLD.bcast(tmp_path, root=0), volume, surfaces=surfaces)
+        cgmesh.from_volume(
+            MPI.COMM_WORLD.bcast(tmp_path, root=0), volume, surfaces=surfaces, unit="mm"
+        )
 
 
 def test_from_volume_single_precision_volume(shell, tmp_path):
@@ -403,7 +364,7 @@ def test_from_volume_single_precision_volume(shell, tmp_path):
         grid.points = grid.points.astype(np.float32)
         grid.save(single)
     MPI.COMM_WORLD.barrier()
-    geo = cgmesh.from_volume(path / "out", single, surfaces=surfaces, create_fibers=True)
+    geo = cgmesh.from_volume(path / "out", single, surfaces=surfaces, unit="mm", create_fibers=True)
     assert geo.mesh.geometry.x.dtype == np.float64
     assert facet_counts(geo) == expected
     assert np.allclose(np.linalg.norm(geo.f0.x.array.reshape(-1, 3), axis=1), 1.0)
@@ -423,7 +384,11 @@ def test_from_volume_records_stage_timers(shell, tmp_path):
     stages = [name for name in cgmesh.FROM_VOLUME_TIMERS if "point data" not in name]
     before = [timer_count(name) for name in stages]
     cgmesh.from_volume(
-        MPI.COMM_WORLD.bcast(tmp_path, root=0), volume, surfaces=surfaces, create_fibers=True
+        MPI.COMM_WORLD.bcast(tmp_path, root=0),
+        volume,
+        surfaces=surfaces,
+        unit="mm",
+        create_fibers=True,
     )
     assert [timer_count(name) - b for name, b in zip(stages, before)] == [1] * len(stages)
 
@@ -444,6 +409,266 @@ def test_from_volume_passes_petsc_options(shell, tmp_path):
             MPI.COMM_WORLD.bcast(tmp_path, root=0),
             volume,
             surfaces=surfaces,
+            unit="mm",
             create_fibers=True,
             petsc_options=impossible,
         )
+
+
+# --- cell regions, fibres and fields from the volume's own data (Task 9) ---
+
+
+def tissue_counts(volume):
+    """Cells with midpoint x < 0 and the rest, from the file itself (every rank reads it)."""
+    import pyvista
+
+    grid = pyvista.read(volume)
+    tissue = np.asarray(grid.cell_data["tissue"])
+    return {1: int(np.sum(tissue == 1)), 2: int(np.sum(tissue == 2))}
+
+
+def cell_counts(geo):
+    n = geo.mesh.topology.index_map(3).size_local
+    owned = geo.cfun.indices < n
+    return {
+        int(tag): geo.mesh.comm.allreduce(int(np.sum(owned & (geo.cfun.values == tag))))
+        for tag in (1, 2)
+    }
+
+
+def test_from_volume_cell_regions(shell, tmp_path):
+    volume, surfaces, expected = shell
+    geo = cgmesh.from_volume(
+        MPI.COMM_WORLD.bcast(tmp_path, root=0),
+        volume,
+        surfaces=surfaces,
+        unit="mm",
+        cell_tags="tissue",
+        cell_names={1: "LV_WALL", 2: "RV_WALL"},
+    )
+    assert geo.markers["LV_WALL"] == (1, 3)
+    assert geo.markers["RV_WALL"] == (2, 3)
+    assert "Wall" not in geo.markers
+    assert cell_counts(geo) == tissue_counts(volume)
+    assert facet_counts(geo) == expected
+    reread = Geometry.from_file(MPI.COMM_WORLD, geo_path(tmp_path))
+    assert cell_counts(reread) == tissue_counts(volume)
+
+
+def geo_path(tmp_path):
+    return MPI.COMM_WORLD.bcast(tmp_path, root=0) / "geometry.h5"
+
+
+def test_from_volume_reads_fibres(shell, tmp_path):
+    from cardiac_geometries.check import check, has_errors
+
+    volume, surfaces, _ = shell
+    geo = cgmesh.from_volume(
+        MPI.COMM_WORLD.bcast(tmp_path, root=0),
+        volume,
+        surfaces=surfaces,
+        unit="mm",
+        fibers={"f0": "fibre_dir", "s0": "sheet_dir"},
+    )
+    for name, axis in (("f0", 0), ("s0", 1)):
+        u = getattr(geo, name)
+        assert u.function_space.element.basix_element.family.name == "P"
+        assert u.function_space.ufl_element().degree == 0
+        n = geo.mesh.topology.index_map(3).size_local
+        values = u.x.array.reshape(-1, 3)[:n]
+        expected = np.zeros(3)
+        expected[axis] = 1.0
+        assert np.allclose(values, expected)
+    assert geo.n0 is None
+    problems = check(geo)
+    assert not has_errors(problems), [str(p) for p in problems]
+    reread = Geometry.from_file(MPI.COMM_WORLD, geo_path(tmp_path))
+    assert reread.f0 is not None and reread.s0 is not None
+
+
+def test_from_volume_fibres_as_point_data_stay_p1(shell, tmp_path):
+    import pyvista
+
+    volume, surfaces, _ = shell
+    path = MPI.COMM_WORLD.bcast(tmp_path, root=0)
+    with_points = path / "points.vtu"
+    if MPI.COMM_WORLD.rank == 0:
+        grid = pyvista.read(volume)
+        grid.point_data["pf"] = np.tile([0.0, 0.0, 1.0], (grid.n_points, 1))
+        grid.save(with_points)
+    MPI.COMM_WORLD.barrier()
+    geo = cgmesh.from_volume(
+        path / "out", with_points, surfaces=surfaces, unit="mm", fibers={"f0": "pf"}
+    )
+    assert geo.f0.function_space.ufl_element().degree == 1
+    assert np.allclose(geo.f0.x.array.reshape(-1, 3), [0, 0, 1])
+
+
+def test_from_volume_fields(shell, tmp_path):
+    from cardiac_geometries.check import check, has_errors
+
+    volume, surfaces, _ = shell
+    geo = cgmesh.from_volume(
+        MPI.COMM_WORLD.bcast(tmp_path, root=0),
+        volume,
+        surfaces=surfaces,
+        unit="mm",
+        fields={"height": {"array": "height", "unit": "mm"}},
+    )
+    f = geo.additional_data["height"]
+    assert f.function_space.ufl_element().degree == 1
+    x = f.function_space.tabulate_dof_coordinates()
+    assert np.allclose(f.x.array, x[:, 2])
+    assert geo.additional_data_info["height"] == {"unit": "mm"}
+    assert not has_errors(check(geo))
+    reread = Geometry.from_file(MPI.COMM_WORLD, geo_path(tmp_path))
+    assert reread.additional_data_info["height"]["unit"] == "mm"
+
+
+def test_from_volume_data_survives_scale(shell, tmp_path):
+    # The data go by the file's ordering, so scaling the coordinates cannot move them
+    volume, surfaces, _ = shell
+    geo = cgmesh.from_volume(
+        MPI.COMM_WORLD.bcast(tmp_path, root=0),
+        volume,
+        surfaces=surfaces,
+        unit="m",
+        scale=1e-3,
+        cell_tags="tissue",
+        cell_names={1: "LV_WALL", 2: "RV_WALL"},
+        fields={"height": {"array": "height", "unit": "mm"}},
+    )
+    assert cell_counts(geo) == tissue_counts(volume)
+    f = geo.additional_data["height"]
+    assert np.allclose(f.x.array, f.function_space.tabulate_dof_coordinates()[:, 2] * 1e3)
+
+
+@pytest.mark.parametrize(
+    "kwargs, message",
+    [
+        ({"cell_tags": "tissue", "cell_names": {1: "LV_WALL"}}, "no name for the tag"),
+        ({"cell_tags": "tissue"}, "no name for the tag"),
+        ({"fibers": {"f0": "fibre_dir"}, "create_fibers": True}, "create_fibers"),
+        ({"cell_tags": "nonesuch", "cell_names": {1: "A"}}, "nonesuch"),
+        ({"fields": {"h": {"array": "height"}}}, "field 'h' needs one of"),
+        ({"fibers": {"q0": "fibre_dir"}}, "fibers has 'q0'"),
+        ({"fibers": {"f0": "height"}}, "fibers\\[f0\\].*shape.*3 components"),
+        ({"fibers": {"f0": "tissue"}}, "fibers\\[f0\\].*shape.*3 components"),
+    ],
+)
+def test_from_volume_refusals(shell, tmp_path, kwargs, message):
+    volume, surfaces, _ = shell
+    path = MPI.COMM_WORLD.bcast(tmp_path, root=0)
+    with pytest.raises(ValueError, match=message):
+        cgmesh.from_volume(path / "out", volume, surfaces=surfaces, unit="mm", **kwargs)
+    assert not (path / "out" / "geometry.h5").exists()
+
+
+def test_from_volume_refuses_non_integer_tags(shell, tmp_path):
+    volume, surfaces, _ = shell
+    with pytest.raises(ValueError, match="integer"):
+        cgmesh.from_volume(
+            MPI.COMM_WORLD.bcast(tmp_path, root=0),
+            volume,
+            surfaces=surfaces,
+            unit="mm",
+            cell_tags="fibre_dir",
+            cell_names={1: "A"},
+        )
+
+
+def test_cli_from_volume_data_file(shell, tmp_path):
+    volume, surfaces, expected = shell
+    path = MPI.COMM_WORLD.bcast(tmp_path, root=0)
+    if MPI.COMM_WORLD.rank == 0:
+        (path / "data.toml").write_text(
+            'cell_tags = "tissue"\n'
+            '[cells]\n1 = "LV_WALL"\n2 = "RV_WALL"\n'
+            '[fibers]\nf0 = "fibre_dir"\ns0 = "sheet_dir"\n'
+            '[fields.height]\narray = "height"\nunit = "mm"\n'
+        )
+    MPI.COMM_WORLD.barrier()
+    args = [str(path / "out"), str(volume), "--data", str(path / "data.toml")]
+    for name, file in surfaces.items():
+        args += ["--surface", f"{name}={file}"]
+    res = CliRunner().invoke(cli.app, ["from-volume", *args, "--unit", "mm"])
+    assert res.exit_code == 0, res.output
+    geo = Geometry.from_file(MPI.COMM_WORLD, path / "out" / "geometry.h5")
+    assert tuple(geo.markers["LV_WALL"]) == (1, 3)
+    assert tuple(geo.markers["RV_WALL"]) == (2, 3)
+    assert cell_counts(geo) == tissue_counts(volume)
+    assert geo.f0 is not None and geo.s0 is not None
+    assert geo.additional_data_info["height"]["unit"] == "mm"
+
+
+def test_cli_from_volume_data_file_unknown_key(shell, tmp_path):
+    volume, surfaces, _ = shell
+    path = MPI.COMM_WORLD.bcast(tmp_path, root=0)
+    if MPI.COMM_WORLD.rank == 0:
+        (path / "data.toml").write_text('cell_tag = "tissue"\n')
+    MPI.COMM_WORLD.barrier()
+    args = [str(path / "out"), str(volume), "--data", str(path / "data.toml")]
+    for name, file in surfaces.items():
+        args += ["--surface", f"{name}={file}"]
+    res = CliRunner().invoke(cli.app, ["from-volume", *args, "--unit", "mm"])
+    assert res.exit_code != 0
+    assert "cell_tag" in res.output
+
+
+def test_from_volume_tags_sit_on_the_right_cells(shell, tmp_path):
+    # Per-tag counts survive any permutation of the cells; the tag of each cell must not
+    from dolfinx.mesh import compute_midpoints
+
+    volume, surfaces, _ = shell
+    geo = cgmesh.from_volume(
+        MPI.COMM_WORLD.bcast(tmp_path, root=0),
+        volume,
+        surfaces=surfaces,
+        unit="m",
+        scale=1e-3,
+        cell_tags="tissue",
+        cell_names={1: "LV_WALL", 2: "RV_WALL"},
+        fields={"tissue_field": {"array": "tissue", "description": "the tissue tag as data"}},
+    )
+    mesh = geo.mesh
+    n = mesh.topology.index_map(3).size_local
+    cells = np.arange(n, dtype=np.int32)
+    x = compute_midpoints(mesh, 3, cells)[:, 0]
+    expected = np.where(x < 0, 1, 2)
+    tag = np.zeros(n, dtype=np.int64)
+    tag[geo.cfun.indices[geo.cfun.indices < n]] = geo.cfun.values[geo.cfun.indices < n]
+    field = np.rint(geo.additional_data["tissue_field"].x.array[:n]).astype(np.int64)
+    away = np.abs(x) > 1e-12
+    assert away.sum() > 0.9 * n
+    assert np.array_equal(tag[away], expected[away])
+    assert np.array_equal(field[away], expected[away])
+
+
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        ("[fibers]\nf0 = 3\n", "fibers"),
+        ('fibers = "f0"\n', "fibers"),
+        ('[fields]\nheight = "height"\n', "fields.height"),
+        ('[fields.height]\narray = "height"\nunit = "mm"\nfile = "x"\n', "fields.height"),
+        ("cell_tags = 3\n", "cell_tags"),
+        ('[cells]\nabc = "A"\n', "not an integer"),
+    ],
+)
+def test_cli_from_volume_malformed_data_file(shell, tmp_path, text, message):
+    from cardiac_geometries.convert import load_volume_data
+
+    volume, surfaces, _ = shell
+    path = MPI.COMM_WORLD.bcast(tmp_path, root=0)
+    if MPI.COMM_WORLD.rank == 0:
+        (path / "data.toml").write_text(text)
+    MPI.COMM_WORLD.barrier()
+    with pytest.raises(ValueError, match=message):
+        load_volume_data(path / "data.toml")
+    args = [str(path / "out"), str(volume), "--data", str(path / "data.toml")]
+    for name, file in surfaces.items():
+        args += ["--surface", f"{name}={file}"]
+    res = CliRunner().invoke(cli.app, ["from-volume", *args, "--unit", "mm"])
+    assert res.exit_code != 0
+    assert not isinstance(res.exception, (AttributeError, TypeError))
+    assert message in res.output.replace("\n", " ").replace("│", "")

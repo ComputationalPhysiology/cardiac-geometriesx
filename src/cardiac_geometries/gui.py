@@ -42,7 +42,11 @@ def return_none(*args, **kwargs):
 def load_geometry(folder: str):
     comm = mpi4py.MPI.COMM_WORLD
     try:
-        return cardiac_geometries.geometry.Geometry.from_folder(comm, folder)
+        geometry = cardiac_geometries.geometry
+        path = geometry.find_geometry_file(folder)
+        if path is None:
+            raise FileNotFoundError(f"No geometry.h5 or geometry.bp in {folder}")
+        return geometry.Geometry.from_file(comm, path)
     except Exception as e:
         st.error(f"Error loading geometry: {e}")
         return None

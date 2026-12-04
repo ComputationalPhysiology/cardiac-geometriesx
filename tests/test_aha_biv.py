@@ -364,7 +364,7 @@ def test_ukb_cli_aha(tmp_path):
     args = [str(path / "biv"), "--char-length-max", "5", "--char-length-min", "5", "--aha"]
     res = runner.invoke(cli.ukb, args)
     assert res.exit_code == 0, res.output
-    geo = Geometry.from_folder(comm=MPI.COMM_WORLD, folder=path / "biv")
+    geo = Geometry.from_file(MPI.COMM_WORLD, path / "biv" / "geometry.h5")
     values = np.unique(np.hstack(MPI.COMM_WORLD.allgather(geo.cfun.values)))
     assert values.tolist() == list(range(1, 20))
 

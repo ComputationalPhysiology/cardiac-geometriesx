@@ -23,6 +23,13 @@ try:
 except ImportError:
     HAS_UKB = False
 
+try:
+    import pyvista  # noqa: F401
+
+    HAS_PYVISTA = True
+except ImportError:
+    HAS_PYVISTA = False
+
 MPI_SIZE = MPI.COMM_WORLD.size
 
 
@@ -59,7 +66,7 @@ def test_script(fiber_space, script, tmp_path: Path):
     res = runner.invoke(script, args)
     assert res.exit_code == 0
     assert path.is_dir()
-    geo = Geometry.from_folder(comm=comm, folder=path)
+    geo = Geometry.from_file(comm, path / "geometry.h5")
     assert geo.mesh.geometry.dim == 3
 
     if fiber_space is not None:
@@ -87,7 +94,7 @@ def test_script_io_backend(io_backend, suffix, script, tmp_path: Path):
     other = {".bp": ".h5", ".h5": ".bp"}[suffix]
     assert not (path / f"geometry{other}").exists()
 
-    geo = Geometry.from_folder(comm=comm, folder=path)
+    geo = Geometry.from_file(comm, path / f"geometry{suffix}")
     assert geo.mesh.geometry.dim == 3
     assert geo.ffun is not None
     assert geo.f0 is not None
@@ -112,7 +119,7 @@ def test_biv_fibers(tmp_path: Path):
     assert res.exit_code == 0
     assert path.is_dir()
 
-    geo = Geometry.from_folder(comm=comm, folder=path)
+    geo = Geometry.from_file(comm, path / "geometry.h5")
     assert geo.mesh.geometry.dim == 3
 
 
@@ -130,11 +137,15 @@ def test_script_no_fibers(script, tmp_path: Path):
     comm = MPI.COMM_WORLD
     path = comm.bcast(tmp_path, root=0)
 
-    res = runner.invoke(script, [path.as_posix()])
+    if script is cli.slab_in_bath:
+        with pytest.warns(DeprecationWarning, match="slab_in_bath"):
+            res = runner.invoke(script, [path.as_posix()])
+    else:
+        res = runner.invoke(script, [path.as_posix()])
     assert res.exit_code == 0
     assert path.is_dir()
 
-    geo = Geometry.from_folder(comm=comm, folder=path)
+    geo = Geometry.from_file(comm, path / "geometry.h5")
     assert geo.mesh.geometry.dim == 3
 
 
@@ -181,12 +192,12 @@ def test_ukb(tmp_path: Path, case: str, clipped: bool, geometry: str):
     assert res.exit_code == 0
     assert path.is_dir()
 
-    assert (path / "mesh.xdmf").exists()
+    assert not (path / "mesh.xdmf").exists()
     if clipped:
         assert (path / f"{case}_clipped.msh").exists()
     else:
         assert (path / f"{case}.msh").exists()
-    geo = Geometry.from_folder(comm=comm, folder=path)
+    geo = Geometry.from_file(comm, path / "geometry.h5")
     assert geo.mesh.geometry.dim == 3
     if clipped:
         assert set(geo.markers) == {"LV_ENDO", "RV_ENDO", "EPI", "BASE", "Wall"}
@@ -216,7 +227,7 @@ def test_ukb_closed_fibers_only_in_wall(tmp_path: Path, geometry: str):
     res = runner.invoke(cli.ukb, args)
     assert res.exit_code == 0, res.output
 
-    geo = Geometry.from_folder(comm=comm, folder=path)
+    geo = Geometry.from_file(comm, path / "geometry.h5")
     assert geo.f0 is not None
     assert geo.cfun is not None
     V = geo.f0.function_space
@@ -295,7 +306,7 @@ def test_ukb_fiber_method(tmp_path: Path, geometry: str, fiber_method: str):
     res = runner.invoke(cli.ukb, args)
     assert res.exit_code == 0, res.output
 
-    geo = Geometry.from_folder(comm=comm, folder=path)
+    geo = Geometry.from_file(comm, path / "geometry.h5")
     assert geo.info["fiber_method"] == fiber_method
     assert geo.f0 is not None
     num_owned = geo.f0.function_space.dofmap.index_map.size_local
@@ -345,7 +356,7 @@ def test_lv_aha(tmp_path: Path):
     assert res.exit_code == 0
     assert path.is_dir()
 
-    geo = Geometry.from_folder(comm=comm, folder=path)
+    geo = Geometry.from_file(comm, path / "geometry.h5")
 
     assert geo.cfun is not None
     values = np.hstack(comm.allgather(geo.cfun.values))
@@ -400,7 +411,7 @@ def test_rotate(script, fiber_space, tmp_path: Path):
 
     assert res.exit_code == 0
     assert (path_rotated / "geometry.h5").exists()
-    geo_rotated = Geometry.from_folder(comm=comm, folder=path_rotated)
+    geo_rotated = Geometry.from_file(comm, path_rotated / "geometry.h5")
     assert geo_rotated.mesh.geometry.dim == 3
     if fiber_space is not None:
         assert geo_rotated.f0 is not None
@@ -440,12 +451,14 @@ def test_script_higher_order(order, script, tmp_path: Path):
 
     res = runner.invoke(script, [path.as_posix(), "--create-fibers", "--order", str(order)])
     assert res.exit_code == 0
-    geo = Geometry.from_folder(comm=comm, folder=path)
+    geo = Geometry.from_file(comm, path / "geometry.h5")
     assert mesh_order(geo.mesh) == order
     assert geo.info["order"] == order
     assert geo.f0 is not None
-    # XDMF only supports meshes of order at most 2
-    assert (path / "mesh.xdmf").exists() == (order == 2)
+    assert not (path / "mesh.xdmf").exists()
+    if MPI_SIZE == 1 and HAS_PYVISTA:
+        # The export writes the mesh on its own geometry degree, however high
+        assert (path / "viz" / "volume.vtu").exists()
 
 
 @pytest.mark.skipif(not HAS_LDRB, reason="LDRB atlas is not installed")
@@ -460,7 +473,7 @@ def test_biv_fibers_higher_order(tmp_path: Path):
         [path.as_posix(), "--create-fibers", "--fiber-space", "P_1", "--order", "2"],
     )
     assert res.exit_code == 0
-    geo = Geometry.from_folder(comm=comm, folder=path)
+    geo = Geometry.from_file(comm, path / "geometry.h5")
     assert mesh_order(geo.mesh) == 2
     assert geo.f0 is not None
     assert np.allclose(np.linalg.norm(geo.f0.x.array.reshape(-1, 3), axis=1), 1.0)
@@ -491,7 +504,7 @@ def test_ukb_higher_order(tmp_path: Path, clipped: bool):
         args.append("--clipped")
     res = runner.invoke(cli.ukb, args)
     assert res.exit_code == 0
-    geo = Geometry.from_folder(comm=comm, folder=path)
+    geo = Geometry.from_file(comm, path / "geometry.h5")
     assert mesh_order(geo.mesh) == 2
     assert geo.f0 is not None
     assert np.allclose(np.linalg.norm(geo.f0.x.array.reshape(-1, 3), axis=1), 1.0)
@@ -502,3 +515,46 @@ def test_slab_dolfinx_higher_order_raises(tmp_path: Path):
 
     with pytest.raises(ValueError, match="gmsh"):
         mesh.slab(tmp_path, use_dolfinx=True, order=2)
+
+
+@pytest.mark.parametrize("command", ["check", "inspect", "export", "celltype"])
+def test_file_commands_refuse_a_folder(command, tmp_path):
+    from conftest import make_cube_geometry
+
+    tmp_path = MPI.COMM_WORLD.bcast(tmp_path, root=0)
+    with_file = tmp_path / "with_file"
+    empty = tmp_path / "empty"
+    if MPI.COMM_WORLD.rank == 0:
+        with_file.mkdir()
+        empty.mkdir()
+    MPI.COMM_WORLD.barrier()
+    make_cube_geometry(MPI.COMM_WORLD).save(with_file / "geometry.h5")
+    runner = CliRunner(env={"COLUMNS": "400"})
+
+    result = runner.invoke(cli.app, [command, str(with_file)])
+    assert result.exit_code == 1
+    if MPI.COMM_WORLD.rank == 0:
+        assert "is a folder" in result.output
+        assert str(with_file / "geometry.h5") in result.output
+
+    result = runner.invoke(cli.app, [command, str(empty)])
+    assert result.exit_code == 1
+    if MPI.COMM_WORLD.rank == 0:
+        assert "geox convert" in result.output
+    assert not any(empty.iterdir())
+
+
+@pytest.mark.skipif(MPI.COMM_WORLD.size > 1, reason="export works in serial")
+def test_export_refuses_a_higher_format_with_a_message(tmp_path):
+    pytest.importorskip("pyvista")
+    from conftest import make_cube_geometry
+
+    from cardiac_geometries.metadata import FORMAT, write_metadata
+
+    path = tmp_path / "new.h5"
+    make_cube_geometry(MPI.COMM_WORLD).save(path)
+    write_metadata(path, MPI.COMM_WORLD, {"format": FORMAT + 1, "info": {}}, "h5py")
+    result = CliRunner(env={"COLUMNS": "400"}).invoke(cli.app, ["export", str(path)])
+    assert result.exit_code == 1
+    assert f"format {FORMAT + 1}" in result.output
+    assert "Traceback" not in result.output

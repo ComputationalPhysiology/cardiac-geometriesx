@@ -15,10 +15,7 @@ if not geodir.exists():
 
 # If the folder already exist, then we just load the geometry
 
-geo = cardiac_geometries.geometry.Geometry.from_folder(
-    comm=MPI.COMM_WORLD,
-    folder=geodir,
-)
+geo = cardiac_geometries.geometry.Geometry.from_file(MPI.COMM_WORLD, geodir / "geometry.h5")
 
 # Next we will use `pyvista` to plot the mesh
 
@@ -85,10 +82,7 @@ if not geodir2.exists():
 
 # If the folder already exist, then we just load the geometry
 
-geo2 = cardiac_geometries.geometry.Geometry.from_folder(
-    comm=MPI.COMM_WORLD,
-    folder=geodir2,
-)
+geo2 = cardiac_geometries.geometry.Geometry.from_file(MPI.COMM_WORLD, geodir2 / "geometry.h5")
 
 # Next we will use `pyvista` to plot the mesh
 
@@ -155,10 +149,7 @@ if not geodir_aha.exists():
         aha=True, psize_ref=1, dmu_factor=1/4
     )
 
-geo_aha = cardiac_geometries.geometry.Geometry.from_folder(
-    comm=MPI.COMM_WORLD,
-    folder=geodir_aha,
-)
+geo_aha = cardiac_geometries.geometry.Geometry.from_file(MPI.COMM_WORLD, geodir_aha / "geometry.h5")
 assert geo_aha.cfun is not None
 
 # Now  you can also see that we have additional markers for the AHA segments

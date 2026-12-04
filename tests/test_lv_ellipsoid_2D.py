@@ -120,7 +120,7 @@ def test_lv_ellipsoid_2D_cli(tmp_path: Path):
     )
     assert res.exit_code == 0, res.output
 
-    geo = Geometry.from_folder(comm=comm, folder=path)
+    geo = Geometry.from_file(comm, path / "geometry.h5")
     assert geo.mesh.geometry.dim == 2
     assert geo.mesh.geometry.cmaps[0].degree == 2
     assert geo.f0 is not None

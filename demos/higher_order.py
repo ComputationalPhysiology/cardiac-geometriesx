@@ -31,10 +31,7 @@ for order in [1, 2, 3]:
     geodir = Path(f"lv_ellipsoid_order{order}")
     if not geodir.exists():
         cardiac_geometries.mesh.lv_ellipsoid(outdir=geodir, psize_ref=8.0, order=order)
-    geos[order] = cardiac_geometries.geometry.Geometry.from_folder(
-        comm=MPI.COMM_WORLD,
-        folder=geodir,
-    )
+    geos[order] = cardiac_geometries.geometry.Geometry.from_file(MPI.COMM_WORLD, geodir / "geometry.h5")
 
 # The three meshes have the same cells, but the higher order meshes have additional nodes on
 # the edges, faces and inside the cells
@@ -123,7 +120,7 @@ if not geodir.exists():
         create_fibers=True,
         fiber_space="P_2",
     )
-geo = cardiac_geometries.geometry.Geometry.from_folder(comm=MPI.COMM_WORLD, folder=geodir)
+geo = cardiac_geometries.geometry.Geometry.from_file(MPI.COMM_WORLD, geodir / "geometry.h5")
 assert geo.f0 is not None
 
 topology, cell_types, geometry = dolfinx.plot.vtk_mesh(geo.f0.function_space)
@@ -150,7 +147,7 @@ if not geodir.exists():
     cardiac_geometries.mesh.biv_ellipsoid(
         outdir=geodir, order=2, create_fibers=True, fiber_space="P_2"
     )
-biv = cardiac_geometries.geometry.Geometry.from_folder(comm=MPI.COMM_WORLD, folder=geodir)
+biv = cardiac_geometries.geometry.Geometry.from_file(MPI.COMM_WORLD, geodir / "geometry.h5")
 
 grid = pyvista.UnstructuredGrid(*dolfinx.plot.vtk_mesh(biv.mesh))
 plotter = pyvista.Plotter()
@@ -190,7 +187,7 @@ print(f"Degree of the Laplace solutions: {system.lv.function_space.element.basix
 # minutes for order 3.
 #
 # ```{note}
-# XDMF does not support meshes of order higher than 2, so for these meshes the file `mesh.xdmf`
-# is not written. The geometry is always saved to `geometry.bp`, which is what
-# `Geometry.from_folder` reads.
+# The generators write no XDMF or other visualisation files. The geometry, of any order, is saved to
+# one file, `geometry.h5` (or `geometry.bp` with the adios2 backend), which `Geometry.from_file`
+# reads. To look at it in ParaView, run `geox export geometry.h5`.
 # ```
