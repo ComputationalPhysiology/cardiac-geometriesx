@@ -205,7 +205,8 @@ def _ldrb_fibers_and_coordinates(
     :data:`~cardiac_geometries.coordinates._FIBER_LAPLACE`), on the same mesh object as the
     fibers (the ``Wall`` submesh of a closed geometry, `_geometry_domain`), and the fibers take
     them from its result. Where the result lacks them (Doste needs CobivecoX, which plain
-    Cobiveco is not), the fibers solve their own.
+    Cobiveco is not), or where the installed fenicsx-ldrb does not take ``coordinates`` (its
+    releases before that argument), the fibers solve their own.
     """
     fibers: dict[str, dolfinx.fem.Function] = {}
     fields: dict[str, dict[str, dolfinx.fem.Function]] = {}
@@ -217,7 +218,12 @@ def _ldrb_fibers_and_coordinates(
             raise ValueError("Coordinates need the facet tags of the mesh")
         fiber_methods: tuple[str, ...] = ()
         if create_fibers and "cobiveco" in methods and laplace is not None:
-            fiber_methods = (laplace,)
+            from .fibers import _log_no_coordinates, ldrb_takes_coordinates
+
+            if ldrb_takes_coordinates(fiber_method):
+                fiber_methods = (laplace,)
+            else:
+                _log_no_coordinates(mesh.comm)
         domain = _geometry_domain(mesh, ffun, cfun, markers)
         fields, results = _compute_coordinates(
             mesh, ffun, cfun, markers, methods, options, fiber_methods, domain
@@ -415,13 +421,13 @@ def ukb(
     aha : bool, optional
         If True, the cell tags are the 17 AHA segments of the LV, the RV free wall
         ("RV") and the LV above the mitral plane ("LVOT"), see
-        :func:`cardiac_geometries.aha.biv_aha`. Only for the "biv" geometry (not
+        :func:`cardiac_coordinates.aha.biv_aha`. Only for the "biv" geometry (not
         clipped), and it needs ukb-atlas >= 2.2 for the landmarks. By default False
     rv_regions : bool, optional
         If True (with `aha`), the RV is divided into the 15 regions of Zhong et al.
         (2012) (tags 18-32) and the septum is split between the LV and the RV by a
         transventricular Laplace solution; the LV above the mitral plane is 33. See
-        :func:`cardiac_geometries.aha.biv_regions`. By default False
+        :func:`cardiac_coordinates.aha.biv_regions`. By default False
     rv_septum_fraction : float | None, optional
         With `rv_regions`, the share of the septum, in the transventricular coordinate
         from the RV side, that belongs to the RV, in [0, 1]: 0 gives the whole septum to

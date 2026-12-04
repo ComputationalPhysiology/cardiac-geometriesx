@@ -3,6 +3,7 @@ functions, ``Geometry.coordinates`` and ``--coordinates``. Serial and on 2 ranks
 
 import logging
 import math
+import re
 import warnings
 from pathlib import Path
 
@@ -37,6 +38,13 @@ needs_ukb = pytest.mark.skipif(not HAS_UKB, reason="needs ukb-atlas")
 #: coordinate finds no usable junction curve there), so the BiV case is meshed at 3 mm, the
 #: coarsest size at which it runs; `test_biv_uvc_on_coarse_ukb` documents the 10 mm failure.
 UKB_CHAR_LENGTH = {"biv": 3.0, "lv": 10.0}
+#: The package's errors (cardiac_coordinates/uvc/rotational.py) for BiV UVC on the UKB mean shape
+#: at 10 mm and on the default `biv_ellipsoid`; the xfails accept these and no other ValueError.
+#: The 10 mm mesh varies between gmsh runs, and so does the step of the rotational coordinate that
+#: fails ("no epicardial junction curve", "fewer than 3 points for a PCA plane", ...), so any error
+#: of that step is accepted there.
+COARSE_UKB_UVC_ERROR = r"UVC rotational: "
+BIV_ELLIPSOID_UVC_ERROR = r"UVC rotational: the LV submesh has no interface to the RV"
 UKB_METHODS = {"biv": ("cobiveco", "uvc"), "lv": ("uvc",)}
 #: Whether the fields are compared with a second, independent call of the package. Serially
 #: two calls on the same mesh are identical. On more than one rank the package's Cobiveco
@@ -173,6 +181,9 @@ def test_biv_uvc_on_coarse_ukb(tmp_path_factory):
     try:
         geo = _ukb(outdir, "biv", 10.0, coordinates=("uvc",))
     except ValueError as e:
+        # Only the package's own error (its rotational coordinate)
+        if not re.match(COARSE_UKB_UVC_ERROR, str(e)):
+            raise
         pytest.xfail(f"cardiac-coordinates cannot compute BiV UVC on this mesh: {e}")
     assert set(geo.coordinates["uvc"]) >= {"z", "rho", "phi", "nu"}
 
@@ -308,6 +319,9 @@ def test_ellipsoid_coordinates(tmp_path_factory):
     try:
         geo = mesh.biv_ellipsoid(outdir, coordinates=("cobiveco", "uvc"))
     except ValueError as e:
+        # Only the package's own error (rotational.py)
+        if not re.match(BIV_ELLIPSOID_UVC_ERROR, str(e)):
+            raise
         pytest.xfail(
             f"cardiac-coordinates cannot compute BiV UVC on the default biv_ellipsoid: {e}"
         )
@@ -586,3 +600,72 @@ def test_ukb_cobiveco_uvc_and_fibers(fiber_method, tmp_path_factory, monkeypatch
             _vector_by_position(getattr(loaded, f)), _vector_by_position(getattr(geo, f))
         )
         assert diff <= 1e-12, (f, diff)
+
+
+# --- a fenicsx-ldrb without the coordinates argument (0.5.0 and earlier) ----------------------
+
+
+def _release_dolfinx_ldrb(monkeypatch) -> list:
+    """Replace `ldrb.dolfinx_ldrb` by one with the signature of fenicsx-ldrb 0.5.0 (no
+    ``coordinates``, extra keyword arguments swallowed by ``**kwargs``), which records the keyword
+    arguments it gets and calls the real function without ``coordinates``."""
+    import ldrb
+
+    real = ldrb.dolfinx_ldrb
+    received: list = []
+
+    def dolfinx_ldrb(mesh, fiber_space="P_1", ffun=None, markers=None, **kwargs):
+        received.append(set(kwargs))
+        return real(mesh=mesh, fiber_space=fiber_space, ffun=ffun, markers=markers, **kwargs)
+
+    monkeypatch.setattr(ldrb, "dolfinx_ldrb", dolfinx_ldrb)
+    return received
+
+
+def test_fibers_with_an_ldrb_without_coordinates(tmp_path_factory, monkeypatch, caplog):
+    """With a fenicsx-ldrb whose `dolfinx_ldrb` does not take ``coordinates``, `biv_ellipsoid`
+    neither passes them nor asks the package for the fibers' Laplace problems: the fibers solve
+    their own, as before, without an error, and the log says so (no silent claim of reuse)."""
+    received = _release_dolfinx_ldrb(monkeypatch)
+    calls = _count_calls(monkeypatch, "bayer_laplacians")
+    with caplog.at_level("INFO"):
+        geo = mesh.biv_ellipsoid(
+            _outdir(tmp_path_factory, "biv_fibers_old_ldrb"),
+            create_fibers=True,
+            coordinates=("cobiveco",),
+        )
+    assert received and all("coordinates" not in kwargs for kwargs in received)
+    # One solve, fenicsx-ldrb's own; the package did not solve the fiber problems
+    assert calls == ["ldrb"]
+    assert geo.f0 is not None
+    assert list(geo.coordinates) == ["cobiveco"]
+    if COMM.rank == 0:
+        assert any("does not take coordinates" in r.getMessage() for r in caplog.records)
+
+
+def test_ldrb_takes_coordinates(monkeypatch):
+    """The check reads the signature of the installed functions: this branch's fenicsx-ldrb takes
+    ``coordinates`` for both methods; a function without the parameter (0.5.0's
+    `dolfinx_doste`, which has no ``**kwargs`` either) does not, and `ldrb_fibers` then calls
+    it without them instead of failing with a TypeError."""
+    from types import SimpleNamespace
+
+    import ldrb
+
+    from cardiac_geometries.fibers import ldrb_fibers, ldrb_takes_coordinates
+
+    assert ldrb_takes_coordinates("ldrb") and ldrb_takes_coordinates("doste")
+    assert not ldrb_takes_coordinates("other")
+
+    received: list = []
+
+    def dolfinx_doste(mesh, ffun, markers, alpha_endo_lv=60.0, fiber_space="P_1"):
+        received.append(markers)
+        return SimpleNamespace(f0=None, s0=None, n0=None)
+
+    monkeypatch.setattr(ldrb, "dolfinx_doste", dolfinx_doste)
+    assert not ldrb_takes_coordinates("doste")
+    markers = {"LV_ENDO": (1, 2), "EPI": (2, 2), "MV": (3, 2), "AV": (4, 2)}
+    fake_mesh = SimpleNamespace(comm=COMM)
+    system, _ = ldrb_fibers(fake_mesh, None, markers, fiber_method="doste", coordinates=object())
+    assert received == [{"lv": [1], "epi": [2], "mv": [3], "av": [4]}]

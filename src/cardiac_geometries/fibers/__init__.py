@@ -1,3 +1,4 @@
+import functools
 import inspect
 import logging
 
@@ -23,6 +24,35 @@ _DOSTE_ARGUMENTS = {
     "alpha_epi": "alpha_epi_lv",
     "function_space": "fiber_space",
 }
+
+
+@functools.cache
+def _takes_coordinates(function) -> bool:
+    """Whether `function` (`ldrb.dolfinx_ldrb` or `ldrb.dolfinx_doste`) has a ``coordinates``
+    parameter; checked once per function."""
+    return "coordinates" in inspect.signature(function).parameters
+
+
+def ldrb_takes_coordinates(fiber_method: str) -> bool:
+    """Whether the installed fenicsx-ldrb takes the Laplace solutions of cardiac-coordinates
+    (the ``coordinates`` argument) for `fiber_method` ("ldrb" or "doste"). Releases before that
+    argument solve their own Laplace problems; False also without fenicsx-ldrb or for another
+    method."""
+    try:
+        import ldrb
+    except ImportError:
+        return False
+    function = {"ldrb": "dolfinx_ldrb", "doste": "dolfinx_doste"}.get(fiber_method)
+    return function is not None and _takes_coordinates(getattr(ldrb, function))
+
+
+def _log_no_coordinates(comm) -> None:
+    """Say (on rank 0) that the installed fenicsx-ldrb solves its own Laplace problems."""
+    if comm.rank == 0:
+        logger.info(
+            "The installed fenicsx-ldrb does not take coordinates; the fibers solve their own "
+            "Laplace problems"
+        )
 
 
 def ldrb_fibers(
@@ -53,6 +83,9 @@ def ldrb_fibers(
     on the mesh object the fibers are computed on: `mesh` itself, as only a
     geometry without cavities allows here (the generators pass the wall submesh
     of a closed geometry themselves).
+    If the installed fenicsx-ldrb does not take ``coordinates`` (releases
+    before it did), the fibers solve their own Laplace problems and
+    `coordinates` is not used (logged on rank 0).
 
     Returns
     -------
@@ -90,6 +123,10 @@ def _ldrb_fibers(
 
     from ..mesh import doste_markers, transform_markers
 
+    if coordinates is not None and not ldrb_takes_coordinates(fiber_method):
+        if fiber_method in ("ldrb", "doste"):
+            _log_no_coordinates(mesh.comm)
+        coordinates = None
     # Only with coordinates, so fenicsx-ldrb's call stays the same without them
     reuse = {} if coordinates is None else {"coordinates": coordinates}
     if fiber_method == "ldrb":

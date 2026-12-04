@@ -81,10 +81,13 @@ geo = cg.mesh.lv_ellipsoid(
 ```
 
 **Coarse meshes.** The package's biventricular UVC needs a mesh fine enough to find the
-junctions between the ventricles: on the UKB mean shape it runs at 3 mm and fails at 4 to
-10 mm, and it fails on the default `biv_ellipsoid`. The error is the package's, and the
-generator raises it. Cobiveco runs on the UKB mean shape at 3 and 10 mm and on the default
-`biv_ellipsoid`.
+junctions between the ventricles: on the UKB mean shape it needs `char_length` 3.5 mm or finer
+(it runs at 3 mm and fails at 4 to 10 mm; see cardiac-coordinates' `docs/uvc.md`), and it fails
+on the default `biv_ellipsoid`. Cobiveco is less demanding, but not everywhere: on the open UKB
+BiV (with valves, so CobivecoX) it runs at 3 and 8 mm and fails at 10 mm ("the band does not cut
+the mesh"); on the clipped UKB BiV, on the wall of the closed UKB BiV and on the default
+`biv_ellipsoid` it runs at 10 mm. In each case the error is the package's, and the generator
+raises it.
 
 ## Closed geometries
 
@@ -117,11 +120,14 @@ solve some of the same Laplace problems, so with `create_fibers=True` and `"cobi
 solves the fibre method's problems (`fiber_methods=("bayer",)` for `fiber_method="ldrb"`,
 `("doste",)` for `"doste"`), on the same mesh as the fibres (the wall of a closed geometry), and
 the fibres take them from its result. The fibres equal those you get without coordinates, up to
-the solver's round-off. Doste's
-problems need CobivecoX (the four valve planes); where the package computes plain Cobiveco, the
-fibres solve their own, without an error or a warning. Options given to Cobiveco in
-`coordinates_options` (other markers, `petsc_options`) then apply to the fibres' Laplace
-problems too, and `from_volume`'s `petsc_options` do not (fenicsx-ldrb warns). UVC and the analytic fibres of `lv_ellipsoid` keep their own solves.
+the solver's round-off. Doste's problems need CobivecoX (the four valve planes); where the
+package computes plain Cobiveco, the fibres solve their own, without an error or a warning.
+Options given to Cobiveco in `coordinates_options` (other markers, `petsc_options`) then apply
+to the fibres' Laplace problems too, and `from_volume`'s `petsc_options` do not (fenicsx-ldrb
+warns). UVC and the analytic fibres of `lv_ellipsoid` keep their own solves.
+
+With a fenicsx-ldrb that does not take `coordinates` yet (0.5.0 and earlier), the Cobiveco
+computation leaves the fibre problems out and the fibres solve their own, as before (logged).
 
 ## In the geometry file
 
