@@ -27,7 +27,7 @@ dependencies = [
     "fenicsx-compat>=0.4.0",
     "structlog",
     "cardiac-geometries-core>=1.6.0",
-    "cardiac-coordinates",  # lower bound (the release with `aha`) is set at release
+    "cardiac-coordinates>=0.1.0",
     "rich-click",
     "io4dolfinx>=1.5.1",
     "scifem",
