@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import dolfinx
+from cardiac_coordinates.fiber_laplace import endo_epi_laplace
 
 from . import cylinder, slab, utils
 
@@ -62,7 +63,7 @@ def create_microstructure(
 
     if "INSIDE_FLAT" in markers:
         # This is the D-shaped cylinder
-        t = utils.laplace(
+        t = endo_epi_laplace(
             mesh,
             ffun,
             endo_marker=markers["INSIDE_FLAT"][0],
@@ -92,7 +93,7 @@ def create_microstructure(
         # This is the racetrack
 
         # First side
-        t = utils.laplace(
+        t = endo_epi_laplace(
             mesh,
             ffun,
             endo_marker=markers["INSIDE_FLAT1"][0],
@@ -121,7 +122,7 @@ def create_microstructure(
         n0_arr[flat_indices, :] = system_flat1.n0.x.array.reshape((-1, 3))[flat_indices, :]
 
         # Second side
-        t = utils.laplace(
+        t = endo_epi_laplace(
             mesh,
             ffun,
             endo_marker=markers["INSIDE_FLAT2"][0],

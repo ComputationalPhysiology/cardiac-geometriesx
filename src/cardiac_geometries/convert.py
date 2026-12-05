@@ -325,6 +325,7 @@ def convert(
         additional_data=additional_data,
         additional_data_info=additional_data_info,
         unit=unit,
+        coordinates=geo.coordinates,
     )
     problems = check(result)
     if has_errors(problems):

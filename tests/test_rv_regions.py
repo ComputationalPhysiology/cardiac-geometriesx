@@ -7,8 +7,7 @@ The pure-numpy core (:func:`aha.rv_segments`) is checked against the analytic cy
 
 import numpy as np
 import pytest
-
-from cardiac_geometries import aha
+from cardiac_coordinates import aha
 
 # The analytic cylinder of test_aha_biv.py: r in [10, 15], z in [0, 30], insertions at 80 and -60
 # degrees (septal arc 140 degrees), s = z / 30
@@ -286,7 +285,8 @@ import json
 from pathlib import Path
 from mpi4py import MPI
 import dolfinx, ufl
-from cardiac_geometries import aha, utils
+from cardiac_coordinates import aha
+from cardiac_geometries import utils
 geo = utils.gmsh2dolfin(comm=MPI.COMM_WORLD, msh_file=Path({str(path / "ED.msh")!r}))
 landmarks = json.loads(Path({str(path / "landmarks_ED.json")!r}).read_text())
 tags, _ = aha.biv_regions(geo.mesh, geo.ffun, geo.markers, landmarks)

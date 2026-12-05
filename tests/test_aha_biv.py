@@ -17,9 +17,10 @@ from mpi4py import MPI
 import dolfinx
 import numpy as np
 import pytest
+from cardiac_coordinates import aha
 from click.testing import CliRunner
 
-from cardiac_geometries import aha, cli, mesh
+from cardiac_geometries import cli, mesh
 from cardiac_geometries.geometry import Geometry
 
 # Apex cap, apical, mid and basal levels and the region above the base
@@ -334,7 +335,8 @@ import json
 from pathlib import Path
 from mpi4py import MPI
 import dolfinx, numpy as np, ufl
-from cardiac_geometries import aha, utils
+from cardiac_coordinates import aha
+from cardiac_geometries import utils
 geo = utils.gmsh2dolfin(comm=MPI.COMM_WORLD, msh_file=Path({str(path / "ED.msh")!r}))
 landmarks = json.loads(Path({str(path / "landmarks_ED.json")!r}).read_text())
 tags, _ = aha.biv_aha(geo.mesh, geo.ffun, geo.markers, landmarks)

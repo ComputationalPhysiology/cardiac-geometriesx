@@ -57,6 +57,15 @@ or if you just want to create a mesh and exit you can run the command line inter
 docker run --rm -v $PWD:/home/shared -w /home/shared -it ghcr.io/computationalphysiology/cardiac-geometriesx:latest geox lv-ellipsoid --create-fibers lv-mesh --fiber-space P_2
 ```
 
+## Deprecations
+
+The regions of the myocardium (the AHA segments, the RV regions and the transventricular coordinate) and the
+transmural Laplace solution now come from [cardiac-coordinates](https://github.com/finsberg/cardiac-coordinates),
+which this package depends on. `cardiac_geometries.aha.*` and `cardiac_geometries.fibers.utils.laplace` keep working
+and raise a `DeprecationWarning` naming the replacement (`cardiac_coordinates.aha.*`,
+`cardiac_coordinates.fiber_laplace.endo_epi_laplace`); they will be removed in the next major release.
+`ukb(aha=True)` and `lv_ellipsoid(aha=True)` give the same cell tags as before.
+
 ## Authors
 Henrik Finsberg (henriknf@simula.no)
 

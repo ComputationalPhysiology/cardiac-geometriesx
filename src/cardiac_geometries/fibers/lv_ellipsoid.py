@@ -2,6 +2,7 @@ from pathlib import Path
 
 import dolfinx
 import numpy as np
+from cardiac_coordinates.fiber_laplace import endo_epi_laplace
 
 from ..utils import space_from_string
 from . import utils
@@ -280,7 +281,7 @@ def create_microstructure(
     where a planar Laplace problem is not the axisymmetric one.
     """
     if transmural == "laplace":
-        t = utils.laplace(
+        t = endo_epi_laplace(
             mesh,
             ffun,
             endo_marker=markers["ENDO"][0],
