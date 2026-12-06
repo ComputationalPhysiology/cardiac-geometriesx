@@ -14,6 +14,7 @@ import io4dolfinx
 
 from . import __version__, utils
 from .check import check, has_errors
+from .electrodes import read_electrodes
 from .geometry import Geometry, find_geometry_file, infer_io_backend
 from .input_tables import (
     DATA_FIELD_KEYS,
@@ -21,7 +22,6 @@ from .input_tables import (
     check_field_keys,
     tag_map,
 )
-from .electrodes import read_electrodes
 from .metadata import UNITS
 from .standard import FIELD_INFO_KEYS
 

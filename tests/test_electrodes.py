@@ -46,9 +46,10 @@ def test_read_electrodes_header_less_in_cm_into_mm(tmp_path):
     (tmp_path / "e.csv").write_text("1.0,2.0,3.0\n-1.5,0.0,4.25\n")
     spec = {"file": "e.csv", "names": ["LA", "RA"], "unit": "cm"}
     result = read_electrodes(spec, tmp_path, "mm")
-    assert result == {"LA": pytest.approx([10.0, 20.0, 30.0], rel=1e-15), "RA": pytest.approx(
-        [-15.0, 0.0, 42.5], rel=1e-15
-    )}
+    assert result == {
+        "LA": pytest.approx([10.0, 20.0, 30.0], rel=1e-15),
+        "RA": pytest.approx([-15.0, 0.0, 42.5], rel=1e-15),
+    }
     assert list(result) == ["LA", "RA"]
 
 

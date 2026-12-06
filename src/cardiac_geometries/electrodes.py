@@ -27,7 +27,9 @@ def _point(name: str, values: Sequence[Any], where: str) -> list[float]:
     except (TypeError, ValueError):
         raise ValueError(f"The electrode {name!r} in {where} is not three numbers: {values!r}")
     if len(point) != 3 or not all(math.isfinite(v) for v in point):
-        raise ValueError(f"The electrode {name!r} in {where} is not three finite numbers: {values!r}")
+        raise ValueError(
+            f"The electrode {name!r} in {where} is not three finite numbers: {values!r}"
+        )
     return point
 
 
