@@ -297,7 +297,6 @@ it has no unit and its JSON files would be left beside a format-1 file: convert 
 Note that beat's own `expand_layer` and `expand_layer_biv` number the layers differently (mid 0,
 endo 1, epi 2).
 
-(geometry-file-from-volume)=
 ### electrodes
 
 A file may hold electrode positions, for a simulator's pseudo-ECG. `convert`'s `[electrodes]` table
@@ -318,6 +317,7 @@ unit = "cm"
 `geox build RECIPE OUT` builds a file from a TOML recipe, and `geox refine` and `geox fibres` are
 two of its steps. See [Geometry recipes](recipes.md).
 
+(geometry-file-from-volume)=
 ### from-volume
 
 `from_volume` (and `geox from-volume`) reads a tetrahedral volume that pyvista reads (VTU, VTK,

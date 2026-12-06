@@ -4,6 +4,7 @@ API Reference
 .. automodule:: cardiac_geometries
     :members:
     :inherited-members:
+    :no-index:
 
 
 
