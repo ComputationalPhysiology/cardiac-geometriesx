@@ -156,6 +156,23 @@ def _labelled_rows(label: str, cells: list[str], per_row: int = 4) -> list[str]:
     return lines
 
 
+def _recipe_steps(recipe: dict[str, Any]) -> list[str]:
+    """One short phrase per table of a recorded recipe, in its order."""
+    steps = []
+    for table, values in recipe.items():
+        if table == "generator":
+            steps.append(f"generator {values.get('type', '')}".rstrip())
+        elif table == "source":
+            steps.append(f"source {values.get('file', '')}".rstrip())
+        elif table == "refine":
+            steps.append(f"refine {values.get('levels', '')}".rstrip())
+        elif table == "fibres":
+            steps.append(f"fibres {values.get('method', '')} {values.get('space', '')}".rstrip())
+        else:
+            steps.append(table)
+    return steps
+
+
 def format_summary(summary: dict[str, Any]) -> str:
     """The text of `summary`, in the layout of the spec."""
     s = summary
@@ -218,6 +235,15 @@ def format_summary(summary: dict[str, Any]) -> str:
 
     if s.get("electrodes"):
         lines.append("electrodes " + ", ".join(s["electrodes"]))
+
+    recipe = s["info"].get("recipe")
+    if isinstance(recipe, dict):
+        lines.append("recipe   " + ", ".join(_recipe_steps(recipe)))
+        inputs = s["info"].get("inputs")
+        if inputs:
+            lines.append(
+                "inputs   " + ", ".join(f"{path} {digest[:12]}" for path, digest in inputs.items())
+            )
 
     scalars = {
         k: v

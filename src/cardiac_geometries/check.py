@@ -64,11 +64,12 @@ def _element(data: object) -> tuple | None:
 
 def _family(el: basix.ufl._ElementBase) -> tuple[str, int, bool]:
     """``(family, degree, discontinuous)`` of an element, blocked or not."""
-    return (
-        el.family_name,
-        int(el.degree),
-        bool(getattr(el.basix_element, "discontinuous", False)),
-    )
+    try:
+        discontinuous = bool(getattr(el.basix_element, "discontinuous", False))
+    except NotImplementedError:
+        # A quadrature element has no basix element
+        discontinuous = False
+    return (el.family_name, int(el.degree), discontinuous)
 
 
 def describe_data(data: object) -> str:

@@ -1966,12 +1966,26 @@ def check_command(file: Path):
 @click.command(name="inspect", help="Print what a geometry file holds")
 @click.argument("file", required=True, type=click.Path(exists=True, dir_okay=True))
 @click.option("--json", "as_json", is_flag=True, help="Print the summary as JSON")
-def inspect_command(file: Path, as_json: bool):
+@click.option(
+    "--recipe",
+    is_flag=True,
+    help="Print the file's recorded recipe as TOML, which `geox build` builds again",
+)
+def inspect_command(file: Path, as_json: bool, recipe: bool):
     from .summary import format_summary, summarize
 
     comm = MPI.COMM_WORLD
     file = _geometry_file(file)
     geo = _read_geometry(comm, file)
+    if recipe:
+        recorded = (geo.info or {}).get("recipe")
+        if not recorded:
+            raise click.ClickException(f"{file} holds no recipe: it was not built by `geox build`")
+        if comm.rank == 0:
+            import toml
+
+            click.echo(toml.dumps(recorded), nl=False)
+        return
     summary = summarize(geo, Path(file))
     if comm.rank == 0:
         click.echo(json.dumps(summary, default=str) if as_json else format_summary(summary))

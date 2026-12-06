@@ -652,3 +652,50 @@ angles = "ldrb.toml"
     assert generator["create_fibers"] is False and generator["scale"] == 1e-3
     assert "fiber_method" not in generator
     assert geo.info["fibres"]["space"] == "P_1"
+
+
+def test_inspect_prints_the_recipe(built):
+    r = _run("inspect", built / "biv_ep.h5")
+    assert r.exit_code == 0, r.output
+    # only rank 0 prints
+    lines = comm.bcast(r.output, root=0).splitlines()
+    (recipe,) = [ln for ln in lines if ln.startswith("recipe")]
+    assert recipe.split(None, 1)[1] == "source biv.h5, refine 1, fibres ldrb DG_0, celltype"
+    (inputs,) = [ln for ln in lines if ln.startswith("inputs")]
+    for path in ("ldrb.toml", "biv.h5"):
+        assert f"{path} {_sha256(built / path)[:12]}" in inputs
+    out = comm.bcast(_run("inspect", built / "biv.h5").output, root=0)
+    (mech,) = [ln for ln in out.splitlines() if ln.startswith("recipe")]
+    # a Quadrature fibre space is described too, not a crash
+    assert mech.split(None, 1)[1] == "generator biv_ellipsoid, rotate, fibres ldrb Quadrature_2"
+
+
+def test_a_file_rebuilds_from_its_printed_recipe(built, tmp_path):
+    import tomllib
+
+    folder = comm.bcast(tmp_path, root=0)
+    for name, out, source in (
+        ("geometry.toml", "biv.h5", None),
+        ("geometry_ep.toml", "biv_ep.h5", "biv.h5"),
+    ):
+        r = _run("inspect", built / out, "--recipe")
+        assert r.exit_code == 0, r.output
+        text = comm.bcast(r.output, root=0)
+        printed = built / f"printed_{name}"
+        _write(printed, text)
+        info = Geometry.from_file(comm, built / out).info
+        assert tomllib.loads(text) == info["recipe"]
+        again = folder / out
+        build(printed, again, comm=comm)
+        assert_same_geometry_files(built / out, again)
+
+
+def test_inspect_recipe_without_one(tmp_path):
+    from conftest import make_cube_geometry
+
+    path = comm.bcast(tmp_path, root=0) / "cube.h5"
+    make_cube_geometry(comm).save(path)
+    r = _run("inspect", path, "--recipe")
+    assert r.exit_code != 0
+    assert "no recipe" in r.output
+    assert "recipe" not in comm.bcast(_run("inspect", path).output, root=0)
