@@ -247,8 +247,8 @@ def ukb(
     case: str = "ED",
     char_length_max: float = 5.0,
     char_length_min: float = 5.0,
-    fiber_angle_endo: float = 60,
-    fiber_angle_epi: float = -60,
+    fiber_angle_endo: float | None = None,
+    fiber_angle_epi: float | None = None,
     create_fibers: bool = True,
     fiber_space: str = "P_1",
     clipped: bool = False,
@@ -266,6 +266,9 @@ def ukb(
     rv_septum_fraction: float | None = None,
     reuse_mesh: bool = False,
     score: typing.Sequence[float] | None = None,
+    scale: float = 1.0,
+    unit: str | None = None,
+    fiber_angles: Mapping[str, Any] | None = None,
 ) -> Geometry:
     """Create a mesh from the UK-Biobank atlas using
     the ukb-atlas package.
@@ -284,10 +287,10 @@ def ukb(
         Maximum characteristic length of the mesh, by default 2.0
     char_length_min : float, optional
         Minimum characteristic length of the mesh, by default 2.0
-    fiber_angle_endo : float, optional
-        Fiber angle for the endocardium, by default 60
-    fiber_angle_epi : float, optional
-        Fiber angle for the epicardium, by default -60
+    fiber_angle_endo : float | None, optional
+        Fiber angle for the endocardium, by default None, meaning 60
+    fiber_angle_epi : float | None, optional
+        Fiber angle for the epicardium, by default None, meaning -60
     create_fibers : bool, optional
         If True create rule-based fibers, by default True
     fiber_space : str, optional
@@ -353,6 +356,20 @@ def ukb(
         PCA scores of the shape, in standard deviations, one per mode from mode 0 (passed to
         ukb-atlas as ``--score``). When given they replace `mode` and `std`, so shapes that
         combine several modes can be made. By default None
+    scale : float, optional
+        Factor that every coordinate is multiplied by, applied last (after the regions, whose
+        landmarks are in mm, and the fibers, which a uniform scaling does not change). Needs
+        `unit` when it is not 1. Recorded as ``info["scale"]``. By default 1.0
+    unit : str | None, optional
+        Unit of the coordinates after scaling, one of "m", "cm" or "mm", which the geometry
+        file records. By default None, meaning "mm" (the atlas's), and required when `scale`
+        is not 1
+    fiber_angles : Mapping[str, Any] | None, optional
+        The twelve angles of fenicsx-ldrb in degrees (see
+        :func:`cardiac_geometries.fibers.angles.resolve_ldrb_angles`; a missing one takes
+        its default). It implies `create_fibers` and the "ldrb" method, and is refused with
+        `fiber_angle_endo`, `fiber_angle_epi` and ``fiber_method="doste"``. The resolved
+        angles are recorded as ``info["fiber_angles"]``. By default None
 
     Returns
     -------
@@ -366,6 +383,25 @@ def ukb(
     contain fenicsx-ldrb's own timers) and saving every file written after the fibers.
 
     """
+    _check_unit(unit)
+    if not math.isfinite(scale) or scale <= 0:
+        raise ValueError(f"scale must be a positive number, got {scale!r}")
+    if scale != 1.0 and unit is None:
+        raise ValueError("scale needs unit= (one of " + ", ".join(UNITS) + ")")
+    unit = "mm" if unit is None else unit
+    resolved_angles = None
+    if fiber_angles is not None:
+        if fiber_angle_endo is not None or fiber_angle_epi is not None:
+            raise ValueError("fiber_angles cannot be combined with fiber_angle_endo or _epi")
+        if fiber_method == "doste":
+            raise ValueError("fiber_angles are the angles of the 'ldrb' method, not 'doste'")
+        from .fibers.angles import resolve_ldrb_angles
+
+        resolved_angles = resolve_ldrb_angles(fiber_angles)
+        fiber_method = "ldrb"
+        create_fibers = True
+    fiber_angle_endo = 60 if fiber_angle_endo is None else fiber_angle_endo
+    fiber_angle_epi = -60 if fiber_angle_epi is None else fiber_angle_epi
     if geometry not in UKB_GEOMETRIES:
         raise ValueError(f"Unknown geometry {geometry!r}, expected one of {UKB_GEOMETRIES}")
     if clipped and geometry != "biv":
@@ -492,7 +528,10 @@ def ukb(
         "aha": aha,
         "rv_regions": rv_regions,
         "rv_septum_fraction": rv_septum_fraction,
+        "scale": scale,
     }
+    if resolved_angles is not None:
+        info["fiber_angles"] = resolved_angles
     cfun, markers = gmsh_geometry.cfun, gmsh_geometry.markers
     if aha:
         with dolfinx.common.Timer(TIMER_REGIONS):
@@ -505,9 +544,12 @@ def ukb(
     if create_fibers:
         from .fibers import ldrb_fibers
 
-        angles = {"alpha_endo_lv": fiber_angle_endo, "alpha_epi_lv": fiber_angle_epi}
-        if fiber_method == "ldrb":
-            angles |= {"beta_endo_lv": 0, "beta_epi_lv": 0}
+        if resolved_angles is not None:
+            angles: dict[str, Any] = dict(resolved_angles)
+        else:
+            angles = {"alpha_endo_lv": fiber_angle_endo, "alpha_epi_lv": fiber_angle_epi}
+            if fiber_method == "ldrb":
+                angles |= {"beta_endo_lv": 0, "beta_epi_lv": 0}
         with dolfinx.common.Timer(TIMER_FIBERS):
             system, microstructure = ldrb_fibers(
                 mesh=gmsh_geometry.mesh,
@@ -521,9 +563,11 @@ def ukb(
             )
         fibers = microstructure._asdict()
 
+    if scale != 1.0:
+        gmsh_geometry.mesh.geometry.x[:] *= scale
     with dolfinx.common.Timer(TIMER_SAVE):
         save_geometry(
-            unit="mm",
+            unit=unit,
             path=geometry_path(outdir, io_backend),
             mesh=gmsh_geometry.mesh,
             markers=markers,
@@ -544,7 +588,7 @@ def ukb(
     # geo = Geometry.from_folder(comm=comm, folder=outdir, ghost_mode=ghost_mode)
     # return geo
     return Geometry(
-        unit="mm",
+        unit=unit,
         mesh=gmsh_geometry.mesh,
         markers=markers,
         cfun=cfun,

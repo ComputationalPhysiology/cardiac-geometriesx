@@ -176,17 +176,15 @@ def app():
 )
 @click.option(
     "--fiber-angle-endo",
-    default=60,
+    default=None,
     type=float,
-    help="Angle for the endocardium",
-    show_default=True,
+    help="Angle for the endocardium  [default: 60]",
 )
 @click.option(
     "--fiber-angle-epi",
-    default=-60,
+    default=None,
     type=float,
-    help="Angle for the epicardium",
-    show_default=True,
+    help="Angle for the epicardium  [default: -60]",
 )
 @click.option(
     "--fiber-space",
@@ -284,6 +282,25 @@ def app():
         "to the RV, in [0, 1]  [default: 0.5]"
     ),
 )
+@click.option(
+    "--scale",
+    default=1.0,
+    type=float,
+    help="Multiply all coordinates by this factor, after the regions and the fibers",
+    show_default=True,
+)
+@unit_option()
+@click.option(
+    "--ldrb",
+    "ldrb",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help=(
+        "TOML file with the angles of fenicsx-ldrb (alpha_endo_lv, ..., beta_epi_sept, in "
+        "degrees). Creates fibers with the ldrb method; not with --fiber-angle-endo, "
+        "--fiber-angle-epi or --fiber-method doste"
+    ),
+)
 @io_backend_option
 @export_option
 def ukb(
@@ -293,8 +310,8 @@ def ukb(
     case: str = "ED",
     char_length_max: float = 2.0,
     char_length_min: float = 2.0,
-    fiber_angle_endo: float = 60,
-    fiber_angle_epi: float = -60,
+    fiber_angle_endo: float | None = None,
+    fiber_angle_epi: float | None = None,
     fiber_space: str = "P_1",
     clipped: bool = False,
     create_fibers: bool = True,
@@ -308,7 +325,15 @@ def ukb(
     rv_septum_fraction: float | None = None,
     io_backend: str = DEFAULT_IO_BACKEND,
     score: tuple[float, ...] = (),
+    scale: float = 1.0,
+    unit: str | None = None,
+    ldrb: Path | None = None,
 ):
+    fiber_angles = None
+    if ldrb is not None:
+        from .fibers.angles import load_ldrb_angles
+
+        fiber_angles = load_ldrb_angles(ldrb)
     outdir = Path(outdir)
     outdir.mkdir(exist_ok=True)
 
@@ -334,6 +359,9 @@ def ukb(
         rv_regions=rv_regions,
         rv_septum_fraction=rv_septum_fraction,
         score=list(score) or None,
+        scale=scale,
+        unit=unit,
+        fiber_angles=fiber_angles,
     )
 
 

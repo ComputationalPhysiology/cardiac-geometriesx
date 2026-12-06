@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 from mpi4py import MPI
 
@@ -558,3 +559,96 @@ def test_export_refuses_a_higher_format_with_a_message(tmp_path):
     assert result.exit_code == 1
     assert f"format {FORMAT + 1}" in result.output
     assert "Traceback" not in result.output
+
+
+def test_ukb_scale_needs_a_unit(tmp_path: Path):
+    from cardiac_geometries import mesh
+
+    with pytest.raises(ValueError, match="unit"):
+        mesh.ukb(tmp_path, scale=1e-3)
+    with pytest.raises(ValueError, match="unit"):
+        mesh.ukb(tmp_path, scale=1e-3, unit="furlong")
+    res = CliRunner().invoke(cli.ukb, [tmp_path.as_posix(), "--scale", "0.001"])
+    assert res.exit_code != 0
+
+
+def test_ukb_ldrb_refused_with_fiber_angle_options(tmp_path: Path):
+    from cardiac_geometries import mesh
+
+    angles = {"alpha_endo_lv": 60.0}
+    with pytest.raises(ValueError, match="fiber_angle"):
+        mesh.ukb(tmp_path, fiber_angles=angles, fiber_angle_endo=60)
+    with pytest.raises(ValueError, match="fiber_angle"):
+        mesh.ukb(tmp_path, fiber_angles=angles, fiber_angle_epi=-60)
+    file = tmp_path / "ldrb.toml"
+    file.write_text("alpha_endo_lv = 60.0\n")
+    for option in ("--fiber-angle-endo", "--fiber-angle-epi"):
+        res = CliRunner().invoke(
+            cli.ukb, [(tmp_path / "out").as_posix(), "--ldrb", file.as_posix(), option, "60"]
+        )
+        assert res.exit_code != 0
+
+
+def test_ukb_ldrb_refused_with_doste(tmp_path: Path):
+    from cardiac_geometries import mesh
+
+    with pytest.raises(ValueError, match="doste"):
+        mesh.ukb(tmp_path, fiber_angles={"alpha_endo_lv": 60.0}, fiber_method="doste")
+    file = tmp_path / "ldrb.toml"
+    file.write_text("alpha_endo_lv = 60.0\n")
+    res = CliRunner().invoke(
+        cli.ukb,
+        [(tmp_path / "out").as_posix(), "--ldrb", file.as_posix(), "--fiber-method", "doste"],
+    )
+    assert res.exit_code != 0
+
+
+@pytest.mark.skipif(not HAS_UKB, reason="UKB atlas is not installed")
+def test_ukb_scale_and_unit(tmp_path: Path):
+    from cardiac_geometries import mesh
+
+    comm = MPI.COMM_WORLD
+    path = comm.bcast(tmp_path, root=0)
+    kwargs: dict[str, Any] = dict(
+        clipped=True, char_length_max=10.0, char_length_min=10.0, create_fibers=False
+    )
+    first = mesh.ukb(path, **kwargs)
+    assert first.unit == "mm"
+    second = mesh.ukb(path, reuse_mesh=True, scale=1e-3, unit="m", **kwargs)
+    assert second.unit == "m"
+    assert second.info["scale"] == 1e-3
+    assert np.array_equal(second.mesh.geometry.x, 1e-3 * first.mesh.geometry.x)
+    saved = Geometry.from_file(comm, path / "geometry.h5")
+    assert saved.unit == "m"
+    # The file is read back in its own node order: compare the extent
+    x = saved.mesh.geometry.x
+    local = np.array([x.max(), x.min()]) if len(x) else np.array([-np.inf, np.inf])
+    top, bottom = comm.allreduce(local[0], op=MPI.MAX), comm.allreduce(local[1], op=MPI.MIN)
+    y = second.mesh.geometry.x
+    assert top == comm.allreduce(y.max() if len(y) else -np.inf, op=MPI.MAX)
+    assert bottom == comm.allreduce(y.min() if len(y) else np.inf, op=MPI.MIN)
+
+
+@pytest.mark.skipif(not HAS_UKB, reason="UKB atlas is not installed")
+@pytest.mark.skipif(not HAS_LDRB, reason="ldrb package is not installed")
+def test_ukb_ldrb_angles(tmp_path: Path):
+    from cardiac_geometries.fibers.angles import load_ldrb_angles
+
+    comm = MPI.COMM_WORLD
+    path = comm.bcast(tmp_path, root=0)
+    angles_file = path / "ldrb.toml"
+    if comm.rank == 0:
+        angles_file.write_text(
+            "alpha_endo_lv = 60.0\nalpha_epi_lv = -60.0\nalpha_endo_rv = 90.0\n"
+            "alpha_epi_rv = -25.0\nbeta_endo_lv = -20.0\nbeta_epi_lv = 20.0\n"
+            "beta_endo_rv = 0.0\nbeta_epi_rv = 20.0\n"
+        )
+    comm.barrier()
+    out = path / "out"
+    args = [out.as_posix(), "--clipped", "--char-length-max", "10", "--char-length-min", "10"]
+    args += ["--ldrb", angles_file.as_posix(), "--no-export"]
+    res = CliRunner().invoke(cli.ukb, args)
+    assert res.exit_code == 0, res.output
+    geo = Geometry.from_file(comm, out / "geometry.h5")
+    assert geo.f0 is not None
+    assert geo.info["fiber_angles"] == load_ldrb_angles(angles_file)
