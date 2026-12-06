@@ -840,6 +840,13 @@ class Geometry:
     def rotate(self, target_normal, base_marker):
         """Rotate the geometry so that the base normal aligns with the target normal.
 
+        The base normal is that of the plane through the base facets, pointing **into the
+        heart**, from the base's centroid towards the mesh's
+        (:func:`~cardiac_geometries.utils.compute_base_data`). So after rotating to ``(1, 0,
+        0)`` the heart lies on the +x side of its base, on any number of ranks. The mesh is
+        moved in place, and the fibres and electrodes are rotated with it; the rotation matrix
+        is recorded as ``info["rotation_matrix"]``. Collective: every rank must call it.
+
         Parameters
         ----------
         target_normal : np.ndarray
@@ -850,7 +857,7 @@ class Geometry:
         Returns
         -------
         Geometry
-            The rotated Geometry object. Only returned if inplace is False.
+            The rotated Geometry object.
         """
         from . import utils
 

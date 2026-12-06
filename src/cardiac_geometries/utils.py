@@ -485,12 +485,26 @@ class BaseData(NamedTuple):
     normal: npt.NDArray[np.float64]
 
 
+def _mesh_centroid(mesh: dolfinx.mesh.Mesh) -> npt.NDArray[np.float64]:
+    """The mean of the mesh's geometry nodes, each counted once (on the rank that owns it), so
+    the same on any number of ranks."""
+    n_owned = mesh.geometry.index_map().size_local
+    total = mesh.comm.allreduce(mesh.geometry.x[:n_owned, :3].sum(axis=0), op=MPI.SUM)
+    count = mesh.comm.allreduce(n_owned, op=MPI.SUM)
+    return np.asarray(total, dtype=np.float64) / count
+
+
 def compute_base_data(
     mesh: dolfinx.mesh.Mesh,
     facet_tags: dolfinx.mesh.MeshTags,
     marker,
 ) -> BaseData:
     """Compute the centroid, vector and normal of the base
+
+    The normal is that of the plane fitted through the midpoints of the base facets, and it
+    points **into the heart**: from the base centroid towards the mesh's centroid (the mean of
+    its nodes). The sign is therefore a property of the geometry, the same on any number of
+    ranks. The vector lies in the plane. Collective: every rank must call it.
 
     Parameters
     ----------
@@ -514,6 +528,7 @@ def compute_base_data(
         dolfinx.mesh.compute_midpoints(mesh, fdim, base_facets),
         root=0,
     )
+    mesh_centroid = _mesh_centroid(mesh)
     base_vector = np.zeros(3)
     base_centroid = np.zeros(3)
     base_normal = np.zeros(3)
@@ -521,10 +536,13 @@ def compute_base_data(
         assert base_midpoints is not None
         bm = np.concatenate(base_midpoints)
         base_centroid = bm.mean(axis=0)
-        # print("Base centroid", len(base_midpoints))
         base_points_centered = bm - base_centroid
         u, s, vh = np.linalg.svd(base_points_centered)
         base_normal = vh[-1, :]
+        # The SVD's sign is arbitrary (and depends on the order of the midpoints, so on the
+        # number of ranks): point the normal into the heart
+        if (mesh_centroid - base_centroid) @ base_normal < 0:
+            base_normal = -base_normal
         # Initialize vector to be used for cross product
         vector_init = np.array([0, 1, 0])
 
@@ -542,6 +560,21 @@ def compute_base_data(
     return BaseData(centroid=base_centroid, vector=base_vector, normal=base_normal)
 
 
+def _half_turn(normal: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """The rotation by 180 degrees about an axis perpendicular to `normal` (a unit vector), which
+    takes `normal` to its opposite: ``2 a a^T - I`` with a unit ``a`` perpendicular to it.
+
+    ``a`` is perpendicular to the coordinate axis least aligned with `normal`, the first of
+    those within round-off of it, so that a normal along an axis, whose other components are
+    round-off, gives the same turn on any number of ranks."""
+    magnitude = np.abs(normal)
+    axis = np.zeros(3)
+    axis[np.flatnonzero(magnitude <= magnitude.min() + 1e-8)[0]] = 1.0
+    a = np.cross(normal, axis)
+    a /= np.linalg.norm(a)
+    return 2.0 * np.outer(a, a) - np.eye(3)
+
+
 def rotate_geometry_and_fields(
     mesh: dolfinx.mesh.Mesh,
     ffun: dolfinx.mesh.MeshTags,
@@ -549,8 +582,12 @@ def rotate_geometry_and_fields(
     target_normal: typing.Sequence[float] = tuple((1.0, 0.0, 0.0)),
     fields: typing.Sequence[dolfinx.fem.Function] | None = None,
 ) -> tuple[dolfinx.mesh.Mesh, np.ndarray, list[dolfinx.fem.Function]]:
-    """
-    Rotates the mesh and vector fields so that the base normal points in the +x direction.
+    """Rotate the mesh and the vector fields so that the base normal (:func:`compute_base_data`,
+    which points into the heart) points along `target_normal`, by default +x.
+
+    The mesh's coordinates and the fields' values are changed in place. Returns the mesh, the
+    rotation matrix ``R`` (``x_new = R x``) and the rotated fields (those of block size 3).
+    Collective: every rank must call it.
     """
     if fields is None:
         fs: list[dolfinx.fem.Function] = []
@@ -571,9 +608,9 @@ def rotate_geometry_and_fields(
         logger.info("Geometry already aligned.")
         return mesh, R_matrix, fs
 
-    # Simple check to avoid singular rotation if vectors are opposite
+    # The formula below is singular for opposite vectors: turn half way round instead
     if np.allclose(current_normal, -target_normal_normalized):
-        R_matrix = np.diag([-1.0, -1.0, 1.0])  # 180 flip
+        R_matrix = _half_turn(current_normal)
     else:
         # Calculate cross product and angle
         v = np.cross(current_normal, target_normal_normalized)
