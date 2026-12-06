@@ -1,0 +1,219 @@
+# Geometry recipes
+
+A **recipe** is a TOML file that describes how one geometry file is built: a generator, or an
+existing geometry file, and then the steps that rotate it, refine it, and compute its fibres and
+cell types. `geox build` reads the recipe and writes the file. The file records the recipe it was
+built from, so a simulator can tell whether the file is still the one the recipe describes.
+
+```{contents}
+:local:
+:depth: 2
+```
+
+## geox build
+
+```
+geox build RECIPE OUT
+```
+
+`OUT` is the geometry file to write, and its suffix picks the backend (`.h5` for `h5py`, `.bp`
+for `adios2`). `build` writes the file and nothing beside it. It refuses, before anything is
+written, an `OUT` that is the recipe itself, one of the files the recipe reads (its `[source]`,
+say) or a folder. `OUT` is replaced only once the build has succeeded.
+
+`build` is a loop over the same file functions as the single commands (`cardiac_geometries.steps`),
+through files in a work folder `.<stem of OUT>-build-<random>` beside `OUT`. The folder is removed
+afterwards, on failure too. A built file therefore equals the one that the commands give when run
+by hand in the same order. In Python:
+
+```python
+from cardiac_geometries.recipe import build, up_to_date
+
+geo = build("geometry.toml", "biv.h5")
+```
+
+## The recipe
+
+A recipe has exactly one of `[generator]` and `[source]`, and any of the steps `[rotate]`,
+`[refine]`, `[fibres]` and `[celltype]`. The steps run in a fixed order, whatever their order in
+the file:
+
+1. generate, or read the source file;
+2. `[rotate]`;
+3. `[refine]`;
+4. `[fibres]`;
+5. `[celltype]`.
+
+The fibres and the cell types are therefore computed on the refined mesh. Relative paths are read
+from the recipe's folder, not from the working directory.
+
+The first example is the UK Biobank atlas mean at end diastole, in metres, rotated, with
+fenicsx-ldrb fibres on quadrature points:
+
+```toml
+# geometry.toml:  geox build geometry.toml biv.h5
+[generator]
+type = "ukb"
+mode = -1
+std = 0.0
+case = "ED"
+clipped = true
+char_length_max = 10.0
+char_length_min = 10.0
+scale = 1e-3
+unit = "m"
+
+[rotate]
+target_normal = [1.0, 0.0, 0.0]
+
+[fibres]
+method = "ldrb"
+space = "Quadrature_6"
+angles = "ldrb.toml"           # or inline, as [fibres.angles]
+```
+
+The second starts from that file instead, refines it twice and computes fibres on the finer mesh,
+with cell types:
+
+```toml
+# geometry_ep.toml:  geox build geometry_ep.toml biv_ep.h5
+[source]                       # instead of [generator]: an existing geometry file
+file = "biv.h5"
+
+[refine]
+levels = 2
+
+[fibres]
+method = "ldrb"
+space = "DG_0"
+angles = "ldrb.toml"
+
+[celltype]
+endo = 0.3
+epi = 0.3
+```
+
+### The tables
+
+| Table | Keys | Same as |
+|---|---|---|
+| `[generator]` | `type`, one of `ukb`, `biv_ellipsoid`, `lv_ellipsoid`, `lv_ellipsoid_2D`, `slab`, `cylinder`, `cylinder_elliptical`, `cylinder_racetrack`, `cylinder_D_shaped` and `from_volume`, and the parameters of that generator's Python function | `geox <generator>` |
+| `[source]` | `file`, a geometry file (any format, or a folder holding one) | |
+| `[rotate]` | `target_normal` (three numbers, required), `base_marker` (default `BASE`) | `geox rotate` |
+| `[refine]` | `levels` (an integer of at least 1, required), `drop` (a list of field names) | `geox refine` |
+| `[fibres]` | `method` (`"ldrb"`), `space` (default `"P_1"`), `angles` (a path, or an inline table) | `geox fibres` |
+| `[celltype]` | `endo`, `epi` (default 0.3 each), `space` (default `"P_1"`) | `geox celltype` |
+
+A key of `[generator]` is a parameter of the Python function of that name. `build` sets `outdir`,
+`comm`, `io_backend`, `verbose` and `reuse_mesh` itself, so they are not keys. `slab_in_bath` is
+deprecated and not a recipe generator. `from_volume`'s `volume` and `data`, and the paths in its
+`surfaces` table (name to path), are read from the recipe's folder; `data` is the TOML file that
+`geox from-volume --data` reads, and `rule` is not available since it is a Python function.
+
+### What a recipe refuses
+
+`load_recipe` refuses a recipe, naming the problem, when:
+
+- it has both or neither of `[generator]` and `[source]`;
+- it has a table or a key it does not know;
+- a value is of the wrong kind (a string for `levels`, a path for a number);
+- a generator is unknown, or lacks a required key;
+- `[fibres]` is given together with a generator's own fibre options (`fiber_angle_endo`,
+  `fiber_space`, `fiber_method`, `fiber_angles`, or `create_fibers = true`). A `[fibres]` table
+  replaces them. The exception is `create_fibers = false`, which says the same thing and is
+  accepted.
+
+(geometry-recipes-angles)=
+## The angles file
+
+`[fibres]` takes fenicsx-ldrb's angles, in degrees, either as a path to a TOML file or inline as
+`[fibres.angles]`. The keys are the twelve `alpha` and `beta` angles of `endo` and `epi` in the
+`lv`, `rv` and `sept`:
+
+```toml
+# ldrb.toml: fenicsx-ldrb's angle keywords, in degrees
+alpha_endo_lv = 60.0
+alpha_epi_lv = -60.0
+alpha_endo_rv = 90.0
+alpha_epi_rv = -25.0
+beta_endo_lv = -20.0
+beta_epi_lv = 20.0
+beta_endo_rv = 0.0
+beta_epi_rv = 20.0
+```
+
+An unknown key is refused. A missing one takes the default: `alpha_endo_lv` 40, `alpha_epi_lv`
+−50, `beta_endo_lv` −65 and `beta_epi_lv` 25, and a missing RV or septum angle takes the value of
+the LV's. So `ldrb.toml` above leaves `alpha_endo_sept` at 60. One file can be shared by several
+recipes, and by `geox ukb --ldrb` and `geox fibres --ldrb`, which read the same format.
+
+All twelve angles are passed to fenicsx-ldrb explicitly. **An explicit zero is nevertheless
+replaced:** in fenicsx-ldrb 0.5.0, `compute_fiber_sheet_system` does `beta_endo_rv = beta_endo_rv
+or beta_endo_lv`, so an RV or septum angle of `0.0`, such as `beta_endo_rv = 0.0` above, becomes the
+LV's angle. The test `test_an_explicit_zero_angle_reaches_ldrb` pins this as a known failure until
+fenicsx-ldrb tests for `None` instead.
+
+## The step commands
+
+Each step is also a command, and each writes format 1.
+
+| Command | What it does |
+|---|---|
+| `geox rotate IN OUT --target-normal X Y Z [--base-marker BASE]` | Rotates the geometry so that its base normal is the target. `OUT` is a file. `IN` is a file, or an old folder. Runs on any number of ranks, and rotates the electrodes with the mesh |
+| `geox refine IN OUT --levels N [--drop NAME]...` | Refines uniformly `N` times (at least 1), carrying the tags and fields |
+| `geox fibres FILE [--ldrb ANGLES.toml] [--fiber-space SPACE]` | Computes LDRB fibres into the file (default space `P_1`; fenicsx-ldrb's defaults without `--ldrb`). Fibres already in the file are replaced, with a warning. Records `info["fibres"]` |
+| `geox celltype FILE [--endo 0.3] [--epi 0.3] [--space P_1]` | Computes `celltype` into the file |
+| `geox ukb OUTDIR --scale S --unit U --ldrb ANGLES.toml` | The atlas generator with scaling and angles. `--unit` defaults to mm and is required when `--scale` is not 1; `--ldrb` implies `--create-fibers`, and is refused with `--fiber-angle-endo`, `--fiber-angle-epi` and `--fiber-method doste` |
+
+(geometry-recipes-refine)=
+### Refinement
+
+`geox refine` follows these rules (`cardiac_geometries.refine`):
+
+- a P1 field is interpolated, and a DG0 field is inherited by the children of each cell;
+- a categorical P1 field (`celltype`, say) cannot be interpolated, and is refused unless it is
+  dropped with `--drop`. Recompute it on the refined mesh with `geox celltype`, or a `[celltype]`
+  step;
+- cell and facet tags are carried;
+- edge and vertex tags, and their markers, are dropped with a warning;
+- any other field (not P1 or DG0, or tags of another dimension) is refused unless dropped;
+- the fibres are not carried: a P1 fibre field interpolated to a midpoint is shorter than unit
+  length, and a quadrature field cannot be interpolated. Compute them on the refined mesh with
+  `geox fibres`, or a `[fibres]` step;
+- the file records `info["mesh_refinement"] = {"levels": n, "dropped": [...]}`. The key
+  `info["refine"]` is ukb's atlas-surface refinement, so it is not used.
+
+`Geometry.refine` is unchanged: it regenerates the fibres from `info`.
+
+## What a built file records
+
+`info["recipe"]` holds the **resolved** recipe: every default filled in, the angles inlined, an
+enum by its name (`ghost_mode = "none"`), and a default of `None` left out, since TOML has no null.
+A recipe with `[fibres]` records `create_fibers = false` in its generator. Paths are recorded as
+written.
+
+`info["inputs"]` holds the sha256 of each file the build read (the angles file, a source geometry
+file, a volume), keyed by the path as written.
+
+### inspect --recipe
+
+```
+geox inspect biv_ep.h5 --recipe > recipe_again.toml
+```
+
+prints the recorded recipe as TOML, which `geox build` builds again, so the file can be rebuilt
+from itself. (The paths in it are those of the original recipe, so run it from a folder where they
+resolve.)
+
+### up_to_date
+
+```python
+from cardiac_geometries.recipe import up_to_date
+
+if not up_to_date("geometry.toml", "biv.h5"):
+    build("geometry.toml", "biv.h5")
+```
+
+`up_to_date(recipe, out)` is false when `out` is missing, records no recipe, or its recorded
+recipe or inputs differ from the recipe now, so a changed angles file or source file counts. It is
+the test that a simulator makes before it builds a geometry again.

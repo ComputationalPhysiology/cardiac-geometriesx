@@ -58,6 +58,7 @@ schematically, the file stores the arrays of `cardiac_geometries.utils.element2a
 | `markers` | Each tag name as `[tag, dimension]`: dimension `tdim - 1` for facets, `tdim` for cells (2 and 3 for a 3D mesh) |
 | `microstructure` | The element of each fibre field |
 | `additional_data` | Each other field or tag set: its type (`Function` or `MeshTags`) and element, and what the field is (`unit`, `values`, `description`, `recipe`) |
+| `electrodes` | Optional. Electrode positions, each name as `[x, y, z]` in the file's unit. Written only when there are electrodes, and the format stays 1 |
 | `info` | How the geometry was made. `cardiac_geometry_version` is the version that wrote the file |
 
 ### Formats 0 and 1
@@ -147,7 +148,10 @@ so as not to shadow the standard library's module) and `compute_celltype`/`add_c
 | Command | What it does |
 |---|---|
 | `geox <generator> OUTDIR ...` (`lv-ellipsoid`, `biv-ellipsoid`, `slab`, `ukb`, ...) | Writes `OUTDIR/geometry.h5` in format 1, with the unit. Then it exports into `OUTDIR/viz/`, unless `--no-export` is given. Without pyvista, or on more than one rank, it warns instead |
-| `geox rotate FOLDER -o OUTDIR --target-normal X Y Z` | Rotates the geometry in `FOLDER` (its geometry file, or an old folder) so that its base normal is the target, and writes `OUTDIR/geometry.h5` |
+| `geox rotate IN OUT --target-normal X Y Z` | Rotates the geometry in `IN` (a geometry file, or an old folder) so that its base normal is the target, and writes the file `OUT` (its suffix picks the backend). Electrodes are rotated with it |
+| `geox refine IN OUT --levels N [--drop NAME]...` | Refines the geometry `N` times, carrying its tags and fields ([rules](geometry-recipes-refine)) |
+| `geox fibres FILE [--ldrb ANGLES.toml] [--fiber-space SPACE]` | Computes LDRB fibres into the file |
+| `geox build RECIPE OUT` | Builds a file from a [recipe](recipes.md) |
 | `geox from-volume OUTDIR VOLUME ...` | A geometry from a tetrahedral volume, with cell regions, fibres and fields read from it ([below](geometry-file-from-volume)) |
 | `geox convert SOURCE OUT.h5 --mapping MAPPING.toml` | An existing geometry, a file of any format or an old folder, into one format-1 file |
 | `geox celltype FILE [--endo 0.3] [--epi 0.3] [--space P_1]` | Computes `celltype` and writes it into the file |
@@ -157,7 +161,7 @@ so as not to shadow the standard library's module) and `compute_celltype`/`add_c
 
 The Python generator functions do not export, so a library that calls them needs no pyvista.
 
-The generators and `rotate` also write `markers.json` and `info.json` into `OUTDIR`: copies of
+The generators also write `markers.json` and `info.json` into `OUTDIR`: copies of
 the file's markers and info to read without opening the file (`ukb --reuse-mesh` reads
 `info.json` to tell whether an earlier mesh fits). The geometry file does not need them, and
 `from_file` does not read them.
@@ -237,6 +241,7 @@ error stops the conversion before anything is written. The mapping is a TOML fil
 | `[cells]` | Tag = name. This replaces the source's cell markers |
 | `[fields.<name>]` | `file` (an io4dolfinx file of a field on the same input mesh, relative to the source folder, or to the folder holding a source file), `name` in that file, `element` (e.g. `"P_1"`), and `unit`, `values` or `description` |
 | `[info]` | Free keys added to `info` |
+| `[electrodes]` | Electrode positions, as the optional `electrodes` entry. One of three forms: `file`, a CSV with the header `name,x,y,z`; `file` and `names`, a header-less CSV of `x,y,z` rows named in order; or `positions`, a table of `name = [x, y, z]`. Each has an optional `unit`, converted to the geometry's. A relative `file` is read from the source's folder |
 
 `convert` compares the dof and cell counts a field file records with the mesh, and refuses a file
 that does not match. **It cannot detect a field file of the same size written on a renumbered
@@ -293,6 +298,26 @@ Note that beat's own `expand_layer` and `expand_layer_biv` number the layers dif
 endo 1, epi 2).
 
 (geometry-file-from-volume)=
+### electrodes
+
+A file may hold electrode positions, for a simulator's pseudo-ECG. `convert`'s `[electrodes]` table
+writes them, `geox inspect` shows them and `geox export` writes `electrodes.vtu` and
+`electrodes.json`. In Python they are `Geometry.electrodes`, read by
+`cardiac_geometries.electrodes.read_electrodes`.
+
+```toml
+[electrodes]
+file = "electrodes.csv"   # name,x,y,z
+unit = "cm"
+```
+
+`rotate` rotates them with the mesh, so each keeps its place relative to the heart.
+
+### Recipes
+
+`geox build RECIPE OUT` builds a file from a TOML recipe, and `geox refine` and `geox fibres` are
+two of its steps. See [Geometry recipes](recipes.md).
+
 ### from-volume
 
 `from_volume` (and `geox from-volume`) reads a tetrahedral volume that pyvista reads (VTU, VTK,

@@ -34,7 +34,7 @@ sphinx:
   config:
     html_last_updated_fmt: "%b %d, %Y"
     nb_execution_show_tb: True
-    suppress_warnings: ["mystnb.unknown_mime_type", "bibtex.duplicate_citation"]
+    suppress_warnings: ["mystnb.unknown_mime_type", "bibtex.duplicate_citation", "ref.python"]
     nb_custom_formats:  # https://jupyterbook.org/en/stable/file-types/jupytext.html#file-types-custom
         .py:
             - jupytext.reads
