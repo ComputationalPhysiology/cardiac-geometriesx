@@ -3,6 +3,7 @@ import logging
 import os
 import shutil
 import warnings
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib.metadata import version
 from pathlib import Path
@@ -183,13 +184,15 @@ def save_geometry(
     backend: str | None = None,
     unit: str | None = None,
     additional_data_info: dict[str, dict[str, Any]] | None = None,
+    electrodes: Mapping[str, Sequence[float]] | None = None,
 ) -> None:
     """Save a geometry to `path` as one io4dolfinx file of format 1.
 
     The file holds the mesh, the tags, the fibres, `additional_data` and, written last, the
     metadata (:mod:`cardiac_geometries.metadata`): `markers`, the fibres' elements, the type and
     element of each entry of `additional_data` with its `additional_data_info`, `info`, `unit`
-    and the format. Nothing is written beside the file. The metadata's copy of `info` records
+    and the format, and `electrodes` (name to ``[x, y, z]`` in `unit`) when there are any.
+    Nothing is written beside the file. The metadata's copy of `info` records
     the version of cardiac-geometriesx that wrote the file as ``cardiac_geometry_version``,
     replacing any earlier value; `info` itself is not changed.
 
@@ -269,6 +272,11 @@ def save_geometry(
             attributes.setdefault(key, value)
         additional_data_attributes[name] = attributes
 
+    electrode_entry = (
+        {"electrodes": {n: [float(v) for v in p] for n, p in electrodes.items()}}
+        if electrodes
+        else {}
+    )
     write_metadata(
         path,
         comm,
@@ -278,6 +286,7 @@ def save_geometry(
             "markers": markers or {},
             "microstructure": microstructure,
             "additional_data": additional_data_attributes,
+            **electrode_entry,
             # The version that wrote the file, which a reader of a later format names
             "info": {**(info or {}), "cardiac_geometry_version": version("cardiac-geometriesx")},
         },
@@ -308,6 +317,8 @@ class Geometry:
     additional_data_info: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: The format of the file the geometry was read from, 0 or 1; None in memory.
     file_format: int | None = None
+    #: Electrode positions, name to ``[x, y, z]`` in `unit`.
+    electrodes: dict[str, list[float]] = field(default_factory=dict)
 
     def save(self, path: str | Path, backend: str | None = None) -> None:
         """Save the geometry to one file using io4dolfinx (:func:`save_geometry`).
@@ -340,6 +351,7 @@ class Geometry:
             backend=backend,
             unit=self.unit,
             additional_data_info=self.additional_data_info,
+            electrodes=self.electrodes,
         )
 
     def save_replacing(self, path: str | Path) -> None:
@@ -613,6 +625,7 @@ class Geometry:
             info = _read_json(info_path(path), comm)
             microstructure = _read_json(microstructure_path(path), comm)
             additional_data_attributes = _read_json(additional_data_path(path), comm)
+            electrodes: dict[str, list[float]] = {}
         else:
             file_format = document["format"]
             if file_format > FORMAT:
@@ -633,6 +646,7 @@ class Geometry:
             markers = document["markers"]
             microstructure = document["microstructure"]
             additional_data_attributes = document["additional_data"]
+            electrodes = document.get("electrodes", {})
 
         mesh = io4dolfinx.read_mesh(
             comm=comm,
@@ -692,6 +706,7 @@ class Geometry:
             unit=unit,
             additional_data_info=additional_data_info,
             file_format=file_format,
+            electrodes=electrodes,
         )
 
     @classmethod

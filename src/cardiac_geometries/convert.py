@@ -21,10 +21,11 @@ from .input_tables import (
     check_field_keys,
     tag_map,
 )
+from .electrodes import read_electrodes
 from .metadata import UNITS
 from .standard import FIELD_INFO_KEYS
 
-MAPPING_KEYS = ("unit", "facets", "cells", "fields", "info")
+MAPPING_KEYS = ("unit", "facets", "cells", "fields", "info", "electrodes")
 
 
 def load_mapping(path: Path) -> dict[str, Any]:
@@ -303,6 +304,10 @@ def convert(
         )
         additional_data_info[name] = {k: field[k] for k in FIELD_INFO_KEYS if k in field}
 
+    electrodes = dict(geo.electrodes)
+    if "electrodes" in spec:
+        electrodes = read_electrodes(spec["electrodes"], folder, unit)
+
     info = {
         "mesh_type": "converted",
         "source": source.name,
@@ -325,6 +330,7 @@ def convert(
         additional_data=additional_data,
         additional_data_info=additional_data_info,
         unit=unit,
+        electrodes=electrodes,
     )
     problems = check(result)
     if has_errors(problems):

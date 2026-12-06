@@ -127,6 +127,7 @@ def summarize(geometry: Geometry, path: Path | None = None) -> dict[str, Any]:
         "untagged_exterior_facets": untagged,
         "fibres": fibres,
         "fields": fields,
+        "electrodes": dict(geometry.electrodes),
         "info": info,
         "problems": [
             {"code": p.code, "severity": p.severity, "message": p.message}
@@ -214,6 +215,9 @@ def format_summary(summary: dict[str, Any]) -> str:
             lines.append(f"{'fields' if i == 0 else '':<8} {label:<26}{what}")
     else:
         lines.append("fields   none")
+
+    if s.get("electrodes"):
+        lines.append("electrodes " + ", ".join(s["electrodes"]))
 
     scalars = {
         k: v
