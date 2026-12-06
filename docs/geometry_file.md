@@ -142,13 +142,16 @@ These names are reserved:
 ## Commands
 
 Each command wraps a Python function: `check`, `convert`, `export`, `summarize` (for `inspect`,
-so as not to shadow the standard library's module) and `compute_celltype`/`add_celltype` (for
-`celltype`), in `cardiac_geometries.check`, `.convert`, `.export`, `.summary` and `.celltype`.
+so as not to shadow the standard library's module), `compute_celltype`/`add_celltype` (for
+`celltype`) and `build`, in `cardiac_geometries.check`, `.convert`, `.export`, `.summary`,
+`.celltype` and `.recipe`. The step commands `rotate`, `refine`, `fibres` and `celltype` wrap the
+file functions `rotate_file`, `refine_file`, `fibres_file` and `celltype_file` in
+`cardiac_geometries.steps`, which `build` calls too.
 
 | Command | What it does |
 |---|---|
 | `geox <generator> OUTDIR ...` (`lv-ellipsoid`, `biv-ellipsoid`, `slab`, `ukb`, ...) | Writes `OUTDIR/geometry.h5` in format 1, with the unit. Then it exports into `OUTDIR/viz/`, unless `--no-export` is given. Without pyvista, or on more than one rank, it warns instead |
-| `geox rotate IN OUT --target-normal X Y Z` | Rotates the geometry in `IN` (a geometry file, or an old folder) so that its base normal is the target, and writes the file `OUT` (its suffix picks the backend). Electrodes are rotated with it |
+| `geox rotate IN OUT --target-normal X Y Z` | Rotates the geometry in `IN` (a geometry file, or an old folder) so that its base normal is the target, and writes the file `OUT` (its suffix picks the backend). The base normal points into the heart, from the base's centroid towards the mesh's, so the result is the same on any number of ranks. Electrodes are rotated with it |
 | `geox refine IN OUT --levels N [--drop NAME]...` | Refines the geometry `N` times, carrying its tags and fields ([rules](geometry-recipes-refine)) |
 | `geox fibres FILE [--ldrb ANGLES.toml] [--fiber-space SPACE]` | Computes LDRB fibres into the file |
 | `geox build RECIPE OUT` | Builds a file from a [recipe](recipes.md) |
@@ -166,9 +169,10 @@ the file's markers and info to read without opening the file (`ukb --reuse-mesh`
 `info.json` to tell whether an earlier mesh fits). The geometry file does not need them, and
 `from_file` does not read them.
 
-**MPI.** Reading, writing, `inspect`, `check` and `celltype` run under MPI, so a simulator can call
-`check` when it loads a geometry. `export` and `convert` are one-off preparation and raise
-`RuntimeError` on more than one rank.
+**MPI.** Reading, writing, `inspect`, `check`, `celltype`, `rotate`, `refine`, `fibres` and
+`build`, and the `steps` functions they wrap, run under MPI, so a simulator can call `check` when
+it loads a geometry, and build a geometry on the ranks it runs on. `export` and `convert` are
+one-off preparation and raise `RuntimeError` on more than one rank.
 
 ### inspect
 

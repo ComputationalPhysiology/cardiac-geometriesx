@@ -98,10 +98,10 @@ epi = 0.3
 | Table | Keys | Same as |
 |---|---|---|
 | `[generator]` | `type`, one of `ukb`, `biv_ellipsoid`, `lv_ellipsoid`, `lv_ellipsoid_2D`, `slab`, `cylinder`, `cylinder_elliptical`, `cylinder_racetrack`, `cylinder_D_shaped` and `from_volume`, and the parameters of that generator's Python function | `geox <generator>` |
-| `[source]` | `file`, a geometry file (any format, or a folder holding one) | |
-| `[rotate]` | `target_normal` (three numbers, required), `base_marker` (default `BASE`) | `geox rotate` |
+| `[source]` | `file`, a geometry file of format 1 (a file, or a folder holding one). Convert a file of format 0 with `geox convert` first | |
+| `[rotate]` | `target_normal` (three numbers, required), `base_marker` (default `BASE`). The base normal, which points into the heart, is turned to `target_normal` | `geox rotate` |
 | `[refine]` | `levels` (an integer of at least 1, required), `drop` (a list of field names) | `geox refine` |
-| `[fibres]` | `method` (`"ldrb"`), `space` (default `"P_1"`), `angles` (a path, or an inline table) | `geox fibres` |
+| `[fibres]` | `method` (`"ldrb"`), `space` (`family_degree`, such as `"P_1"`, `"DG_0"` or `"Quadrature_6"`; default `"P_1"`), `angles` (a path, or an inline table) | `geox fibres` |
 | `[celltype]` | `endo`, `epi` (default 0.3 each), `space` (default `"P_1"`) | `geox celltype` |
 
 A key of `[generator]` is a parameter of the Python function of that name. `build` sets `outdir`,
@@ -109,6 +109,11 @@ A key of `[generator]` is a parameter of the Python function of that name. `buil
 deprecated and not a recipe generator. `from_volume`'s `volume` and `data`, and the paths in its
 `surfaces` table (name to path), are read from the recipe's folder; `data` is the TOML file that
 `geox from-volume --data` reads, and `rule` is not available since it is a Python function.
+
+The base normal that `[rotate]` (and `geox rotate`) turns is the normal of the plane through the
+base facets, pointing **into the heart**: from the base's centroid towards the mesh's. So with
+`target_normal = [1.0, 0.0, 0.0]` the heart lies on the +x side of its base, and the result is
+the same on any number of ranks.
 
 ### What a recipe refuses
 
@@ -119,9 +124,15 @@ deprecated and not a recipe generator. `from_volume`'s `volume` and `data`, and 
 - a value is of the wrong kind (a string for `levels`, a path for a number);
 - a generator is unknown, or lacks a required key;
 - `[fibres]` is given together with a generator's own fibre options (`fiber_angle_endo`,
-  `fiber_space`, `fiber_method`, `fiber_angles`, or `create_fibers = true`). A `[fibres]` table
-  replaces them. The exception is `create_fibers = false`, which says the same thing and is
-  accepted.
+  `fiber_space`, `fiber_method`, `fiber_angles`, `from_volume`'s `fibers`, or
+  `create_fibers = true`). A `[fibres]` table replaces them. The exception is
+  `create_fibers = false`, which says the same thing and is accepted;
+- a fibre `space` is not of the form `family_degree` (`"P1"`, say, for `"P_1"`).
+
+`resolve`, which `build` calls before it makes its work folder, also refuses a `[source]` that is
+of format 0 or a folder with no geometry file in it, and a `from_volume` data file that gives
+`[fibers]` beside a `[fibres]` table. A file the recipe reads that is missing raises
+`FileNotFoundError`, naming it.
 
 (geometry-recipes-angles)=
 ## The angles file
@@ -159,17 +170,19 @@ Each step is also a command, and each writes format 1.
 
 | Command | What it does |
 |---|---|
-| `geox rotate IN OUT --target-normal X Y Z [--base-marker BASE]` | Rotates the geometry so that its base normal is the target. `OUT` is a file. `IN` is a file, or an old folder. Runs on any number of ranks, and rotates the electrodes with the mesh |
-| `geox refine IN OUT --levels N [--drop NAME]...` | Refines uniformly `N` times (at least 1), carrying the tags and fields |
-| `geox fibres FILE [--ldrb ANGLES.toml] [--fiber-space SPACE]` | Computes LDRB fibres into the file (default space `P_1`; fenicsx-ldrb's defaults without `--ldrb`). Fibres already in the file are replaced, with a warning. Records `info["fibres"]` |
+| `geox rotate IN OUT --target-normal X Y Z [--base-marker BASE]` | Rotates the geometry so that its base normal, which points into the heart, is the target. `OUT` is a file. `IN` is a file, or an old folder. Runs on any number of ranks, with the same result, and rotates the electrodes with the mesh |
+| `geox refine IN OUT --levels N [--drop NAME]...` | Refines uniformly `N` times (at least 1), carrying the tags and fields. A mesh of degree 2 or more is refused |
+| `geox fibres FILE [--ldrb ANGLES.toml] [--fiber-space SPACE]` | Computes LDRB fibres into the file (default space `P_1`, `family_degree`; fenicsx-ldrb's defaults without `--ldrb`). Fibres already in the file are replaced, with a warning. Records `info["fibres"]` |
 | `geox celltype FILE [--endo 0.3] [--epi 0.3] [--space P_1]` | Computes `celltype` into the file |
-| `geox ukb OUTDIR --scale S --unit U --ldrb ANGLES.toml` | The atlas generator with scaling and angles. `--unit` defaults to mm and is required when `--scale` is not 1; `--ldrb` implies `--create-fibers`, and is refused with `--fiber-angle-endo`, `--fiber-angle-epi` and `--fiber-method doste` |
+| `geox ukb OUTDIR --scale S --unit U --ldrb ANGLES.toml` | The atlas generator with scaling and angles. `--unit` defaults to mm and is required when `--scale` is not 1; `--ldrb` implies `--create-fibers`, and is refused with `--no-create-fibers`, `--fiber-angle-endo`, `--fiber-angle-epi` and `--fiber-method doste` |
 
 (geometry-recipes-refine)=
 ### Refinement
 
 `geox refine` follows these rules (`cardiac_geometries.refine`):
 
+- a mesh of degree 2 or more (curved cells) is refused, since dolfinx refines straight cells
+  only. Generate the finer mesh directly instead;
 - a P1 field is interpolated, and a DG0 field is inherited by the children of each cell;
 - a categorical P1 field (`celltype`, say) cannot be interpolated, and is refused unless it is
   dropped with `--drop`. Recompute it on the refined mesh with `geox celltype`, or a `[celltype]`
@@ -193,7 +206,16 @@ A recipe with `[fibres]` records `create_fibers = false` in its generator. Paths
 written.
 
 `info["inputs"]` holds the sha256 of each file the build read (the angles file, a source geometry
-file, a volume), keyed by the path as written.
+file, a volume), keyed by the path as written. A `[source]` folder is hashed through the geometry
+file inside it.
+
+The resolved recipe holds the generator defaults of the installed cardiac-geometriesx. An
+upgrade that adds a generator parameter, or changes a default, therefore changes the resolved
+recipe, and makes the files built before it out of date.
+
+A step command run on a built file changes it, so the file it writes leaves out `recipe` and
+`inputs`: it is no longer the file the recipe describes. `geox refine` also leaves out
+`info["fibres"]`, since it drops the fibres.
 
 ### inspect --recipe
 
@@ -202,8 +224,9 @@ geox inspect biv_ep.h5 --recipe > recipe_again.toml
 ```
 
 prints the recorded recipe as TOML, which `geox build` builds again, so the file can be rebuilt
-from itself. (The paths in it are those of the original recipe, so run it from a folder where they
-resolve.)
+from itself. The paths in it are those of the original recipe, and, as in any recipe, they are read
+from the folder of the recipe file being built, not from the working directory. So save the
+printed recipe in the original recipe's folder, or edit its paths.
 
 ### up_to_date
 
