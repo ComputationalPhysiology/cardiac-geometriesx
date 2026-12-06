@@ -21,6 +21,7 @@ import dolfinx
 import numpy as np
 
 from . import utils
+from .check import describe_data
 from .geometry import Geometry
 
 logger = logging.getLogger(__name__)
@@ -46,7 +47,7 @@ def _describe(data: Any) -> str:
     if isinstance(data, dolfinx.mesh.MeshTags):
         return f"MeshTags of dimension {data.dim}"
     if isinstance(data, dolfinx.fem.Function):
-        return f"a Function on {data.ufl_element()}"
+        return f"a function on {describe_data(data)}"
     return type(data).__name__
 
 
@@ -71,18 +72,27 @@ def refine_geometry(geometry: Geometry, levels: int, drop: Sequence[str] = ()) -
     Returns
     -------
     Geometry
-        The refined geometry, with ``info["mesh_refinement"]`` set. Its fibres are None.
+        The refined geometry, with ``info["mesh_refinement"]`` set. Its fibres are None, and
+        its info holds no ``"fibres"`` entry.
 
     Raises
     ------
     ValueError
-        If `levels` is below 1, a name in `drop` is not a field, or a field that is not dropped
-        cannot be carried: a categorical P1 field (its values do not interpolate), a field that
-        is neither P1 nor DG0, or MeshTags of another dimension.
+        If `levels` is below 1, the mesh is of degree 2 or more (curved cells, which
+        :func:`dolfinx.mesh.refine` does not refine), a name in `drop` is not a field, or a field
+        that is not dropped cannot be carried: a categorical P1 field (its values do not
+        interpolate), a field that is neither P1 nor DG0, or MeshTags of another dimension.
     """
     if levels < 1:
         raise ValueError(f"levels must be at least 1, got {levels}")
     mesh = geometry.mesh
+    degree = int(mesh.geometry.cmaps[0].degree)
+    if degree > 1:
+        # dolfinx.mesh.refine crashes the process on such a mesh
+        raise ValueError(
+            f"cannot refine a mesh of degree {degree}: only meshes of degree 1 (straight cells) "
+            "are refined. Generate the finer mesh directly instead"
+        )
     tdim = mesh.topology.dim
     unknown = [n for n in drop if n not in geometry.additional_data]
     if unknown:
@@ -176,6 +186,7 @@ def refine_geometry(geometry: Geometry, levels: int, drop: Sequence[str] = ()) -
         mesh = new_mesh
 
     info = dict(geometry.info)
+    info.pop("fibres", None)  # the fibres are not carried, so neither is how they were made
     info["mesh_refinement"] = {"levels": levels, "dropped": list(drop)}
     additional_data: dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function] = {
         n: (tags[n] if k == "tags" else fields[n]) for n, k in kinds.items()

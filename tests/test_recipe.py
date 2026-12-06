@@ -388,6 +388,17 @@ REFUSALS = {
     "drop of numbers": (SOURCE + "[refine]\nlevels = 1\ndrop = [1]\n", "drop"),
     "fibres method": (SOURCE + '[fibres]\nmethod = "doste"\n', "method"),
     "fibres space": (SOURCE + "[fibres]\nspace = 1\n", "space"),
+    "fibres space without a degree": (SOURCE + '[fibres]\nspace = "P1"\n', "space.*'P1'"),
+    "fibres space without an underscore": (
+        SOURCE + '[fibres]\nspace = "Quadrature6"\n',
+        "space.*'Quadrature6'",
+    ),
+    "fibres space of an unknown family": (SOURCE + '[fibres]\nspace = "R_1"\n', "space.*'R_1'"),
+    "fibres space of a degree that is not one": (
+        SOURCE + '[fibres]\nspace = "P_one"\n',
+        "space.*'P_one'",
+    ),
+    "fibres space continuous of degree 0": (SOURCE + '[fibres]\nspace = "P_0"\n', "space.*'P_0'"),
     "fibres angles a number": (SOURCE + "[fibres]\nangles = 1\n", "angles"),
     "fibres angles an unknown key": (
         SOURCE + "[fibres.angles]\nalpha_endo_lvx = 1.0\n",
@@ -417,6 +428,11 @@ REFUSALS = {
         "fibers",
     ),
 }
+REFUSALS["[fibres] with from_volume's fibers"] = (
+    '[generator]\ntype = "from_volume"\nvolume = "v.vtu"\n[generator.fibers]\nf0 = "fibre_dir"\n'
+    '[generator.surfaces]\nEPI = "a.ply"\n[fibres]\n',
+    r"\[fibres\].*fibers",
+)
 for _key in GENERATOR_FIBRE_KEYS:
     _value = {"create_fibers": "true", "fiber_angles": "{}"}.get(_key, "1")
     REFUSALS[f"[fibres] with {_key}"] = (UKB + f"{_key} = {_value}\n[fibres]\n", _key)
@@ -566,6 +582,185 @@ def test_up_to_date(tmp_path):
 
     _write(folder / "ldrb.toml", ANGLES.replace("alpha_endo_lv = 60.0", "alpha_endo_lv = 50.0"))
     assert not up_to_date(mechanics, biv, comm=comm)
+
+
+def _copy_built(built: Path, folder: Path, *names: str) -> None:
+    if comm.rank == 0:
+        for name in names:
+            shutil.copy(built / name, folder / name)
+    comm.barrier()
+
+
+def test_a_step_on_a_built_file_makes_it_out_of_date(built, tmp_path):
+    """A step changes the file, so the recipe the file recorded no longer describes it: the
+    step leaves the recipe out, and ``up_to_date`` is false."""
+    folder = comm.bcast(tmp_path, root=0)
+    _copy_built(built, folder, "geometry.toml", "ldrb.toml", "biv.h5")
+    _write(folder / "other.toml", "alpha_endo_lv = 10.0\n")
+    recipe, biv, fine = folder / "geometry.toml", folder / "biv.h5", folder / "fine.h5"
+    assert up_to_date(recipe, biv, comm=comm)
+
+    r = _run("refine", biv, fine, "--levels", 1)
+    assert r.exit_code == 0, r.output
+    assert not up_to_date(recipe, fine, comm=comm)
+    # the fibres are dropped, so what the file said of them goes too
+    assert not {"recipe", "inputs", "fibres"} & set(Geometry.from_file(comm, fine).info)
+    r = _run("inspect", fine, "--recipe")
+    assert r.exit_code != 0 and "no recipe" in r.output
+
+    r = _run("fibres", biv, "--ldrb", folder / "other.toml")
+    assert r.exit_code == 0, r.output
+    assert not up_to_date(recipe, biv, comm=comm)
+    info = Geometry.from_file(comm, biv).info
+    assert "recipe" not in info and "inputs" not in info
+    assert info["fibres"]["angles"]["alpha_endo_lv"] == 10.0
+
+
+@pytest.mark.parametrize("step", STEP_ORDER)
+def test_each_step_leaves_the_recorded_recipe_out(built, tmp_path, step):
+    from cardiac_geometries.steps import celltype_file, fibres_file, refine_file, rotate_file
+
+    folder = comm.bcast(tmp_path, root=0)
+    _copy_built(built, folder, "biv.h5")
+    path, out = folder / "biv.h5", folder / "out.h5"
+    if step == "rotate":
+        rotate_file(path, out, target_normal=[0.0, 0.0, 1.0], comm=comm)
+    elif step == "refine":
+        refine_file(path, out, levels=1, comm=comm)
+    elif step == "fibres":
+        fibres_file(path, space="P_1", comm=comm)
+        out = path
+    else:
+        celltype_file(path, comm=comm)
+        out = path
+    info = Geometry.from_file(comm, out).info
+    assert "recipe" not in info and "inputs" not in info
+    assert info["char_length"] == 0.5  # the rest of the info is kept
+
+
+def test_a_folder_source_builds(built, tmp_path):
+    """A [source] that is a folder reads the geometry file inside it. The recipe records the
+    path as written, and the hash of the file read."""
+    folder = comm.bcast(tmp_path, root=0)
+    if comm.rank == 0:
+        (folder / "biv").mkdir()
+        shutil.copy(built / "biv.h5", folder / "biv" / "geometry.h5")
+    comm.barrier()
+    expected = {"biv": _sha256(folder / "biv" / "geometry.h5")}
+    for name, steps in (("nosteps", ""), ("celltype", '[celltype]\nspace = "DG_0"\n')):
+        recipe = _write(folder / f"{name}.toml", '[source]\nfile = "biv"\n' + steps)
+        geo = build(recipe, folder / f"{name}.h5", comm=comm)
+        assert geo.info["recipe"]["source"] == {"file": "biv"}
+        assert geo.info["inputs"] == expected
+        assert up_to_date(recipe, folder / f"{name}.h5", comm=comm)
+    assert "celltype" in geo.additional_data
+    # the file inside the folder is the input, which building would replace
+    with pytest.raises(ValueError, match="input"):
+        build(folder / "nosteps.toml", folder / "biv" / "geometry.h5", comm=comm)
+    assert _sha256(folder / "biv" / "geometry.h5") == expected["biv"]
+
+
+def test_a_source_folder_without_a_geometry_file_is_refused(tmp_path):
+    folder = comm.bcast(tmp_path, root=0)
+    if comm.rank == 0:
+        (folder / "old").mkdir()
+        (folder / "old" / "mesh.xdmf").write_text("")
+    comm.barrier()
+    recipe = _write(folder / "recipe.toml", '[source]\nfile = "old"\n')
+    with pytest.raises(ValueError, match="geox convert"):
+        resolve(recipe)
+
+
+@pytest.mark.parametrize("suffix", [".h5", ".bp"])
+def test_a_format0_source_is_refused_before_any_work(built, tmp_path, suffix):
+    from conftest import write_format0
+
+    folder = comm.bcast(tmp_path, root=0)
+    geo = Geometry.from_file(comm, built / "biv.h5")
+    write_format0(
+        folder / f"old{suffix}",
+        Geometry(mesh=geo.mesh, markers=geo.markers, cfun=geo.cfun, ffun=geo.ffun),
+    )
+    recipe = _write(folder / "recipe.toml", f'[source]\nfile = "old{suffix}"\n[celltype]\n')
+    out = folder / "out.h5"
+    # resolve, which runs before the work folder is made, refuses it
+    with pytest.raises(ValueError, match="format 0.*geox convert"):
+        resolve(recipe, comm=comm)
+    with pytest.raises(ValueError, match="format 0.*geox convert"):
+        build(recipe, out, comm=comm)
+    comm.barrier()
+    assert not out.exists() and not _work_folders(out)
+    r = _run("build", recipe, out)
+    assert r.exit_code != 0 and "geox convert" in r.output
+    assert not out.exists() and not _work_folders(out)
+
+
+@pytest.mark.parametrize("step", STEP_ORDER)
+def test_a_step_refuses_a_format0_file_naming_no_other_step(built, tmp_path, step):
+    from conftest import write_format0
+
+    from cardiac_geometries.steps import celltype_file, fibres_file, refine_file, rotate_file
+
+    folder = comm.bcast(tmp_path, root=0)
+    geo = Geometry.from_file(comm, built / "biv.h5")
+    old = folder / "old.h5"
+    write_format0(old, Geometry(mesh=geo.mesh, markers=geo.markers, cfun=geo.cfun, ffun=geo.ffun))
+    run = {
+        "rotate": lambda: rotate_file(old, folder / "out.h5", target_normal=[1, 0, 0], comm=comm),
+        "refine": lambda: refine_file(old, folder / "out.h5", levels=1, comm=comm),
+        "fibres": lambda: fibres_file(old, comm=comm),
+        "celltype": lambda: celltype_file(old, comm=comm),
+    }[step]
+    with pytest.raises(ValueError) as e:
+        run()
+    message = str(e.value).replace(str(old), "OLD")
+    assert "format 0" in message and "geox convert" in message
+    assert not [other for other in STEP_ORDER if other in message]
+
+
+def test_a_plain_out_is_replaced_atomically(built, tmp_path, monkeypatch):
+    """A built OUT that is a file is replaced in one move, so a move that fails leaves the
+    previous OUT in place (an adios2 OUT, a folder, must be removed first)."""
+    folder = comm.bcast(tmp_path, root=0)
+    _copy_built(built, folder, "biv.h5")
+    recipe = _write(folder / "recipe.toml", '[source]\nfile = "biv.h5"\n[celltype]\n')
+    out = folder / "out.h5"
+    build(recipe, out, comm=comm)
+    before = _sha256(out) if comm.rank == 0 else None
+    real_replace = os.replace
+
+    def replace(src, dst, *args, **kwargs):
+        if Path(dst) == out:
+            raise OSError("the move failed")
+        return real_replace(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", replace)
+    _write(folder / "recipe.toml", '[source]\nfile = "biv.h5"\n[celltype]\nspace = "DG_0"\n')
+    with pytest.raises(RuntimeError, match="the move failed"):
+        build(recipe, out, comm=comm)
+    comm.barrier()
+    assert out.exists()
+    if comm.rank == 0:
+        assert _sha256(out) == before
+    assert not _work_folders(out)
+
+
+def test_from_volume_fibres_in_its_data_file_are_refused_beside_fibres(tmp_path):
+    folder = comm.bcast(tmp_path, root=0)
+    for name in ("v.vtu", "a.ply"):
+        _write(folder / name, "")
+    _write(folder / "data.toml", '[fibers]\nf0 = "fibre_dir"\n')
+    recipe = _write(
+        folder / "recipe.toml",
+        '[generator]\ntype = "from_volume"\nvolume = "v.vtu"\nunit = "mm"\ndata = "data.toml"\n'
+        '[generator.surfaces]\nEPI = "a.ply"\n[fibres]\n',
+    )
+    with pytest.raises(ValueError, match=r"\[fibres\].*data.toml.*fibers"):
+        resolve(recipe, comm=comm)
+    out = folder / "out.h5"
+    r = _run("build", recipe, out)
+    assert r.exit_code != 0 and "fibers" in r.output
+    assert not out.exists() and not _work_folders(out)
 
 
 def test_build_into_an_adios2_file(built, tmp_path):

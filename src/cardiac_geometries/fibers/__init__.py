@@ -144,6 +144,42 @@ def generate_fibers(
         return generate_fibers_ldrb(mesh, cfun=cfun, **kwargs)
 
 
+#: The element families of a fibre space ``family_degree``, by kind: those that fenicsx-ldrb,
+#: which computes the fibres, reads.
+FIBER_SPACE_FAMILIES: dict[str, tuple[str, ...]] = {
+    "continuous": ("Lagrange", "P", "CG"),
+    "discontinuous": ("Discontinuous Lagrange", "DG", "dP"),
+    "quadrature": ("Quadrature", "Q", "Quad"),
+}
+
+
+def check_fiber_space(space: object, name: str = "space") -> None:
+    """Refuse a fibre space that is not of the form ``family_degree``: a family of
+    :data:`FIBER_SPACE_FAMILIES` and an integer degree, at least 1 for a continuous family
+    (``P_1``, ``DG_0``, ``Quadrature_6``).
+
+    Raises
+    ------
+    ValueError
+        Naming the space as `name` (the option or key that gave it).
+    """
+    families = [family for kind in FIBER_SPACE_FAMILIES.values() for family in kind]
+    parts = space.split("_") if isinstance(space, str) else []
+    valid = (
+        len(parts) == 2
+        and parts[0] in families
+        and parts[1].isascii()
+        and parts[1].isdigit()
+        and (parts[0] not in FIBER_SPACE_FAMILIES["continuous"] or int(parts[1]) >= 1)
+    )
+    if not valid:
+        raise ValueError(
+            f"{name} {space!r} is not a space of the form family_degree, such as 'P_1', 'DG_0' "
+            f"or 'Quadrature_6': the family is one of {', '.join(families)}, and the degree an "
+            "integer (at least 1 for a continuous family)"
+        )
+
+
 def add_ldrb_fibers(
     geometry: "Geometry",
     angles: Mapping[str, Any] | None = None,
@@ -158,11 +194,13 @@ def add_ldrb_fibers(
     Raises
     ------
     ValueError
-        If the geometry has no LV endocardium, epicardium or base marker, or `angles` is invalid.
+        If the geometry has no LV endocardium, epicardium or base marker, `angles` is invalid,
+        or `space` is not of the form ``family_degree`` (:func:`check_fiber_space`).
     """
     from ..mesh import transform_markers
     from .angles import resolve_ldrb_angles
 
+    check_fiber_space(space)
     resolved = resolve_ldrb_angles(angles)
     kwargs: dict[str, Any] = {**resolved}
     try:

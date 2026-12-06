@@ -201,11 +201,9 @@ def app():
     show_default=True,
 )
 @click.option(
-    "--create-fibers",
-    default=False,
-    is_flag=True,
-    help="If True create rule-based fibers",
-    show_default=True,
+    "--create-fibers/--no-create-fibers",
+    default=None,
+    help="Create rule-based fibers  [default: no, yes with --ldrb]",
 )
 @click.option(
     "--ghost-mode",
@@ -296,8 +294,8 @@ def app():
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help=(
         "TOML file with the angles of fenicsx-ldrb (alpha_endo_lv, ..., beta_epi_sept, in "
-        "degrees). Creates fibers with the ldrb method; not with --fiber-angle-endo, "
-        "--fiber-angle-epi or --fiber-method doste"
+        "degrees). Creates fibers with the ldrb method; not with --no-create-fibers, "
+        "--fiber-angle-endo, --fiber-angle-epi or --fiber-method doste"
     ),
 )
 @io_backend_option
@@ -313,7 +311,7 @@ def ukb(
     fiber_angle_epi: float | None = None,
     fiber_space: str = "P_1",
     clipped: bool = False,
-    create_fibers: bool = True,
+    create_fibers: bool | None = None,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     geometry: str = "biv",
     fiber_method: str | None = None,
@@ -329,39 +327,45 @@ def ukb(
     ldrb: Path | None = None,
 ):
     fiber_angles = None
-    if ldrb is not None:
-        from .fibers.angles import load_ldrb_angles
-
-        fiber_angles = load_ldrb_angles(ldrb)
+    if create_fibers is None:
+        # --ldrb implies --create-fibers; an explicit --no-create-fibers is refused with it
+        create_fibers = ldrb is not None
     outdir = Path(outdir)
-    outdir.mkdir(exist_ok=True)
+    try:
+        if ldrb is not None:
+            from .fibers.angles import load_ldrb_angles
 
-    mesh.ukb(
-        outdir=outdir,
-        mode=mode,
-        std=std,
-        case=case,
-        char_length_max=char_length_max,
-        char_length_min=char_length_min,
-        fiber_angle_endo=fiber_angle_endo,
-        fiber_angle_epi=fiber_angle_epi,
-        fiber_space=fiber_space,
-        clipped=clipped,
-        create_fibers=create_fibers,
-        ghost_mode=ghost_mode,
-        geometry=geometry,
-        fiber_method=fiber_method,
-        order=order,
-        refine=refine,
-        io_backend=io_backend,
-        aha=aha,
-        rv_regions=rv_regions,
-        rv_septum_fraction=rv_septum_fraction,
-        score=list(score) or None,
-        scale=scale,
-        unit=unit,
-        fiber_angles=fiber_angles,
-    )
+            fiber_angles = load_ldrb_angles(ldrb)
+        outdir.mkdir(exist_ok=True)
+
+        mesh.ukb(
+            outdir=outdir,
+            mode=mode,
+            std=std,
+            case=case,
+            char_length_max=char_length_max,
+            char_length_min=char_length_min,
+            fiber_angle_endo=fiber_angle_endo,
+            fiber_angle_epi=fiber_angle_epi,
+            fiber_space=fiber_space,
+            clipped=clipped,
+            create_fibers=create_fibers,
+            ghost_mode=ghost_mode,
+            geometry=geometry,
+            fiber_method=fiber_method,
+            order=order,
+            refine=refine,
+            io_backend=io_backend,
+            aha=aha,
+            rv_regions=rv_regions,
+            rv_septum_fraction=rv_septum_fraction,
+            score=list(score) or None,
+            scale=scale,
+            unit=unit,
+            fiber_angles=fiber_angles,
+        )
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
 
 
 @click.command(
@@ -1906,7 +1910,7 @@ def rotate(
             base_marker=base_marker,
             comm=comm,
         )
-    except (ValueError, AssertionError) as e:
+    except ValueError as e:
         raise click.ClickException(str(e)) from e
     if comm.rank == 0:
         click.echo(f"Wrote {dst}")
@@ -2076,12 +2080,14 @@ def celltype_command(file: Path, endo: float, epi: float, space: str):
     help="Function space of the fibres, e.g. P_1, DG_0 or Quadrature_2",
 )
 def fibres_command(file: Path, ldrb_file: Path | None, fiber_space: str):
+    from .fibers import check_fiber_space
     from .fibers.angles import load_ldrb_angles
     from .steps import fibres_file
 
     comm = MPI.COMM_WORLD
     path = _geometry_file(file)
     try:
+        check_fiber_space(fiber_space, "--fiber-space")
         angles = load_ldrb_angles(Path(ldrb_file)) if ldrb_file is not None else None
         fibres_file(path, angles=angles, space=fiber_space, comm=comm)
     except (ValueError, RuntimeError) as e:
@@ -2127,7 +2133,7 @@ def build_command(recipe: Path, out: Path):
     comm = MPI.COMM_WORLD
     try:
         build(Path(recipe), Path(out), comm=comm)
-    except (ValueError, FileNotFoundError, RuntimeError, AssertionError) as e:
+    except (ValueError, FileNotFoundError, RuntimeError) as e:
         raise click.ClickException(str(e)) from e
     if comm.rank == 0:
         click.echo(f"Wrote {out}")

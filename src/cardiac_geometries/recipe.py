@@ -35,8 +35,15 @@ from mpi4py import MPI
 import dolfinx
 
 from . import mesh
+from .fibers import check_fiber_space
 from .fibers.angles import load_ldrb_angles, resolve_ldrb_angles
-from .geometry import IO_BACKEND_SUFFIXES, Geometry, geometry_path, infer_io_backend
+from .geometry import (
+    IO_BACKEND_SUFFIXES,
+    Geometry,
+    find_geometry_file,
+    geometry_path,
+    infer_io_backend,
+)
 from .metadata import FORMAT, read_metadata, write_metadata
 from .standard import CELLTYPE_SPACES
 from .steps import celltype_file, fibres_file, read_for_update, refine_file, rotate_file
@@ -85,6 +92,10 @@ PATH_KEYS: dict[str, tuple[str, ...]] = {"from_volume": ("volume", "data"), "ukb
 PATH_TABLE_KEYS: dict[str, tuple[str, ...]] = {"from_volume": ("surfaces",)}
 #: The keyword arguments of ``from_volume`` that its ``data`` file gives.
 DATA_FILE_KEYS: tuple[str, ...] = ("cell_tags", "cell_names", "fibers", "fields")
+#: Keys of a generator, beside :data:`GENERATOR_FIBRE_KEYS`, that give its fibres (here read
+#: from its input), which a ``[fibres]`` table replaces too. ``from_volume``'s ``data`` file
+#: may give ``fibers`` as well, which :func:`resolve` refuses beside ``[fibres]``.
+GENERATOR_FIBRE_DATA_KEYS: dict[str, tuple[str, ...]] = {"from_volume": ("fibers",)}
 
 #: The keys of each table but ``[generator]``.
 TABLE_KEYS: dict[str, tuple[str, ...]] = {
@@ -258,7 +269,7 @@ def _check_generator(generator: Mapping[str, Any], has_fibres: bool) -> None:
         if key not in generator:
             raise ValueError(f"{where} needs {key}")
     if has_fibres:
-        for key in GENERATOR_FIBRE_KEYS:
+        for key in (*GENERATOR_FIBRE_KEYS, *GENERATOR_FIBRE_DATA_KEYS.get(name, ())):
             if key in generator and not (key == "create_fibers" and generator[key] is False):
                 raise ValueError(
                     f"[fibres] replaces the generator's fibre options, so {where} cannot also "
@@ -318,8 +329,7 @@ def _check_steps(recipe: Mapping[str, Any]) -> None:
         fibres = recipe["fibres"]
         if fibres.get("method", "ldrb") != "ldrb":
             raise ValueError(f"method in [fibres] is 'ldrb', not {fibres['method']!r}")
-        if not isinstance(fibres.get("space", ""), str):
-            raise ValueError(f"space in [fibres] is a space such as 'P_1', not {fibres['space']!r}")
+        check_fiber_space(fibres.get("space", "P_1"), "space in [fibres]")
         angles = fibres.get("angles", {})
         if isinstance(angles, Mapping):
             resolve_ldrb_angles(angles)
@@ -393,8 +403,49 @@ def sha256_of(path: Path) -> str:
     return digest.hexdigest()
 
 
+def source_file(path: Path) -> Path:
+    """The geometry file that the ``[source]`` path `path` names: `path` itself, or the
+    geometry file inside it when it is a folder (but an adios2 ``.bp`` directory).
+
+    Raises
+    ------
+    ValueError
+        If `path` is a folder holding no ``geometry.h5`` or ``geometry.bp``.
+    """
+    path = Path(path)
+    if not path.is_dir() or path.suffix.lower() == ".bp":
+        return path
+    inside = find_geometry_file(path)
+    if inside is None:
+        raise ValueError(
+            f"The [source] {path} is a folder with no geometry.h5 or geometry.bp. If it holds a "
+            "geometry in an older layout, convert it into a file with `geox convert` first"
+        )
+    return inside
+
+
+def _check_source_format(written: str, file: Path) -> None:
+    """Refuse a ``[source]`` file that is not of format 1: no step writes into a file of format
+    0 (it has no unit), and a later format is not read. Called on one rank."""
+    try:
+        metadata = read_metadata(file, MPI.COMM_SELF, infer_io_backend(file))
+    except (OSError, RuntimeError) as e:
+        raise ValueError(f"The [source] {written} is not a geometry file: {e}") from e
+    found = 0 if metadata is None else metadata.get("format")
+    if found == 0:
+        raise ValueError(
+            f"The [source] {written} is a geometry file of format 0: convert it into format "
+            f"{FORMAT} with `geox convert` first, and build from the result"
+        )
+    if found != FORMAT:
+        raise ValueError(
+            f"The [source] {written} is a geometry file of format {found}, and this version of "
+            f"cardiac-geometriesx builds from format {FORMAT}"
+        )
+
+
 def _resolve_generator(
-    generator: Mapping[str, Any], has_fibres: bool, read: Callable[[str], None]
+    generator: Mapping[str, Any], has_fibres: bool, read: Callable[[str], Path]
 ) -> dict[str, Any]:
     name = generator["type"]
     parameters = inspect.signature(GENERATORS[name]).parameters
@@ -414,12 +465,18 @@ def _resolve_generator(
         if key == "fiber_angles":
             value = resolve_ldrb_angles(value)
         resolved[key] = value
-    for key in PATH_KEYS.get(name, ()):
-        if key in resolved:
-            read(resolved[key])
+    files = {key: read(resolved[key]) for key in PATH_KEYS.get(name, ()) if key in resolved}
     for key in PATH_TABLE_KEYS.get(name, ()):
         for path in resolved.get(key, {}).values():
             read(path)
+    if has_fibres and "data" in files:
+        from .convert import load_volume_data
+
+        if "fibers" in load_volume_data(files["data"]):
+            raise ValueError(
+                f"[fibres] replaces the generator's fibre options, so the data file "
+                f"{resolved['data']} of [generator] of type {name!r} cannot also give [fibers]"
+            )
     return resolved
 
 
@@ -428,19 +485,23 @@ def _resolve(path: Path) -> Resolved:
     folder = path.parent
     inputs: dict[str, str] = {}
 
-    def read(written: str) -> None:
+    def read(written: str, geometry: bool = False) -> Path:
         file = folder / written
         if not file.exists():
             raise FileNotFoundError(
                 f"The recipe {path.name} reads {written}, and {file} is missing"
             )
+        if geometry:
+            file = source_file(file)
         inputs[written] = sha256_of(file)
+        return file
 
     recipe: dict[str, Any] = {}
     if "generator" in raw:
         recipe["generator"] = _resolve_generator(raw["generator"], "fibres" in raw, read)
+    source: Path | None = None
     if "source" in raw:
-        read(raw["source"]["file"])
+        source = read(raw["source"]["file"], geometry=True)
         recipe["source"] = {"file": raw["source"]["file"]}
     if "rotate" in raw:
         recipe["rotate"] = {
@@ -473,6 +534,9 @@ def _resolve(path: Path) -> Resolved:
             "epi": float(raw["celltype"].get("epi", 0.3)),
             "space": raw["celltype"].get("space", "P_1"),
         }
+    if source is not None:
+        # once every input is known to exist, so that a missing one is named first
+        _check_source_format(raw["source"]["file"], source)
     return Resolved(recipe=recipe, inputs=inputs)
 
 
@@ -482,7 +546,8 @@ def resolve(recipe: Path | str, comm: MPI.Comm = MPI.COMM_WORLD) -> Resolved:
 
     - A default that is None is left out, since TOML has no null; an enum is recorded by its
       name (``ghost_mode = "none"``).
-    - Paths are recorded as written, and ``inputs`` is keyed by them.
+    - Paths are recorded as written, and ``inputs`` is keyed by them. A ``[source]`` that is
+      a folder is read, and hashed, through the geometry file inside it (:func:`source_file`).
     - The ``[fibres]`` angles are inlined as fenicsx-ldrb's twelve (from the angles file, the
       table, or ldrb's defaults). With ``[fibres]``, the generator records
       ``create_fibers = false`` and none of its other fibre options.
@@ -492,7 +557,9 @@ def resolve(recipe: Path | str, comm: MPI.Comm = MPI.COMM_WORLD) -> Resolved:
     Raises
     ------
     ValueError
-        If the recipe is malformed (:func:`load_recipe`).
+        If the recipe is malformed (:func:`load_recipe`), or its ``[source]`` is a folder
+        holding no geometry file, or a file that is not a geometry file of format 1 (convert a
+        file of format 0 with ``geox convert`` first).
     FileNotFoundError
         If a file it reads is missing, naming it.
     """
@@ -534,8 +601,12 @@ def _refuse_out(recipe_path: Path, resolved: Resolved, out: Path) -> None:
     target = out.resolve()
     if target == recipe_path.resolve():
         raise ValueError(f"OUT {out} is the recipe itself: write the geometry under another name")
+    source = resolved.recipe.get("source", {}).get("file")
     for written in resolved.inputs:
-        if (recipe_path.parent / written).resolve() == target:
+        read = recipe_path.parent / written
+        if written == source:
+            read = source_file(read)
+        if read.resolve() == target:
             raise ValueError(
                 f"OUT {out} is the recipe's input {written}, which building would replace: "
                 "write the result under another name"
@@ -585,7 +656,7 @@ def _run_steps(
         )
         current = geometry_path(outdir, backend)
     else:
-        current = folder / recipe["source"]["file"]
+        current = source_file(folder / recipe["source"]["file"])
 
     def copy_of(step: str) -> Path:
         dst = work / f"{step}{suffix}"
@@ -675,7 +746,10 @@ def build(recipe: Path | str, out: Path | str, comm: MPI.Comm = MPI.COMM_WORLD) 
 
         def replace() -> None:
             try:
-                _remove(out)
+                if out.is_dir() and not out.is_symlink():
+                    # an adios2 OUT is a folder, which os.replace cannot replace; a plain file
+                    # is replaced in one move, so a failed move leaves the previous OUT
+                    _remove(out)
                 os.replace(final, out)
             except OSError as e:
                 raise RuntimeError(f"Could not move the built geometry to {out}: {e}") from e

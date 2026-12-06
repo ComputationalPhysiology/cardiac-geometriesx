@@ -600,6 +600,36 @@ def test_ukb_ldrb_refused_with_doste(tmp_path: Path):
     assert res.exit_code != 0
 
 
+def test_ukb_ldrb_refused_with_no_create_fibers(tmp_path: Path, monkeypatch):
+    """fiber_angles are the fibres' angles, so an explicit create_fibers=False is refused, before
+    ukb-atlas is imported, rather than overridden."""
+    import sys
+
+    from cardiac_geometries import mesh
+
+    monkeypatch.setitem(sys.modules, "ukb", None)
+    monkeypatch.setitem(sys.modules, "ukb.cli", None)
+    with pytest.raises(ValueError, match="create_fibers"):
+        mesh.ukb(tmp_path, fiber_angles={"alpha_endo_lv": 60.0}, create_fibers=False)
+    file = tmp_path / "ldrb.toml"
+    file.write_text("alpha_endo_lv = 60.0\n")
+    res = CliRunner().invoke(
+        cli.ukb, [(tmp_path / "out").as_posix(), "--ldrb", file.as_posix(), "--no-create-fibers"]
+    )
+    assert res.exit_code != 0
+    assert isinstance(res.exception, SystemExit)
+    assert "create_fibers" in res.output or "create-fibers" in res.output
+
+
+def test_ukb_command_reports_a_refusal_without_a_traceback(tmp_path: Path):
+    res = CliRunner(env={"COLUMNS": "400"}).invoke(
+        cli.ukb, [(tmp_path / "out").as_posix(), "--scale", "0.001"]
+    )
+    assert res.exit_code != 0
+    assert isinstance(res.exception, SystemExit)
+    assert "scale needs unit" in res.output
+
+
 @pytest.mark.skipif(not HAS_UKB, reason="UKB atlas is not installed")
 def test_ukb_scale_and_unit(tmp_path: Path):
     from cardiac_geometries import mesh

@@ -367,8 +367,9 @@ def ukb(
     fiber_angles : Mapping[str, Any] | None, optional
         The twelve angles of fenicsx-ldrb in degrees (see
         :func:`cardiac_geometries.fibers.angles.resolve_ldrb_angles`; a missing one takes
-        its default). It implies `create_fibers` and the "ldrb" method, and is refused with
-        `fiber_angle_endo`, `fiber_angle_epi` and ``fiber_method="doste"``. The resolved
+        its default). It implies the "ldrb" method, and is refused with
+        ``create_fibers=False``, `fiber_angle_endo`, `fiber_angle_epi` and
+        ``fiber_method="doste"``. The resolved
         angles are recorded as ``info["fiber_angles"]``. By default None
 
     Returns
@@ -391,6 +392,11 @@ def ukb(
     unit = "mm" if unit is None else unit
     resolved_angles = None
     if fiber_angles is not None:
+        if not create_fibers:
+            raise ValueError(
+                "fiber_angles are the angles of the fibers, so they cannot be given with "
+                "create_fibers=False"
+            )
         if fiber_angle_endo is not None or fiber_angle_epi is not None:
             raise ValueError("fiber_angles cannot be combined with fiber_angle_endo or _epi")
         if fiber_method == "doste":
@@ -399,7 +405,6 @@ def ukb(
 
         resolved_angles = resolve_ldrb_angles(fiber_angles)
         fiber_method = "ldrb"
-        create_fibers = True
     fiber_angle_endo = 60 if fiber_angle_endo is None else fiber_angle_endo
     fiber_angle_epi = -60 if fiber_angle_epi is None else fiber_angle_epi
     if geometry not in UKB_GEOMETRIES:

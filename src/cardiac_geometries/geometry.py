@@ -858,14 +858,19 @@ class Geometry:
         -------
         Geometry
             The rotated Geometry object.
+
+        Raises
+        ------
+        ValueError
+            If `base_marker` is not one of the geometry's markers.
         """
         from . import utils
 
-        msg = (
-            f"Base marker '{base_marker}' not found in markers. "
-            f"Available markers: {list(self.markers.keys())}"
-        )
-        assert base_marker in self.markers, msg
+        if base_marker not in self.markers:
+            raise ValueError(
+                f"Base marker '{base_marker}' not found in markers. "
+                f"Available markers: {list(self.markers.keys())}"
+            )
 
         fields = [f for f in (self.f0, self.s0, self.n0) if f is not None]
         mesh_rotated, R_matrix, fields_rotated = utils.rotate_geometry_and_fields(

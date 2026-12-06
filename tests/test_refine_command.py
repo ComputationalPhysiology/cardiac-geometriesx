@@ -296,3 +296,33 @@ def test_refine_refuses_an_unknown_drop_name(src, folder):
         refine_file(src, folder / "out.h5", levels=1, drop=["nothing"], comm=comm)
     res = _refine(src, folder / "out.h5", "--levels", "1", "--drop", "nothing")
     assert res.exit_code != 0 and "nothing" in res.output
+
+
+def test_refine_refuses_a_curved_mesh(folder):
+    """dolfinx's refine crashes the process on a mesh of degree 2: it is refused first."""
+    path = folder / "p2"
+    cgmesh.biv_ellipsoid(path, char_length=1.0, create_fibers=False, order=2, comm=comm)
+    src = path / "geometry.h5"
+    out = folder / "out.h5"
+    with pytest.raises(ValueError, match="degree 2"):
+        refine_file(src, out, levels=1, comm=comm)
+    res = _refine(src, out, "--levels", "1")
+    assert res.exit_code != 0 and "degree 2" in res.output
+    assert not out.exists()
+
+
+def test_refine_describes_a_field_it_cannot_carry_briefly():
+    """A quadrature field is named by its family and degree, not by its points."""
+    import basix.ufl
+
+    from cardiac_geometries.refine import refine_geometry
+
+    mesh = dolfinx.mesh.create_unit_cube(comm, 2, 2, 2)
+    element = basix.ufl.quadrature_element(mesh.basix_cell(), value_shape=(), degree=2)
+    q = dolfinx.fem.Function(dolfinx.fem.functionspace(mesh, element), name="q")
+    geo = Geometry(mesh=mesh, markers={}, additional_data={"q": q}, unit="mm")
+    with pytest.raises(ValueError) as e:
+        refine_geometry(geo, 1)
+    message = str(e.value)
+    assert "'q'" in message and "quadrature2" in message and "--drop q" in message
+    assert "array" not in message and "\n" not in message

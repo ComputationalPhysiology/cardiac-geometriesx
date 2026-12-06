@@ -84,6 +84,28 @@ def test_fibres_command_writes_unit_fibres(file, space):
     assert set(fibres["angles"]) == set(LDRB_ANGLE_KEYS)
 
 
+@pytest.mark.parametrize("space", ["P1", "Quadrature6", "R_1", "P_x", "P_0"])
+def test_a_misspelt_fibre_space_is_refused_by_name(file, space):
+    """Before ldrb runs, with a message naming the space, not an unpacking error."""
+    from cardiac_geometries.fibers import add_ldrb_fibers
+
+    geo = Geometry.from_file(comm, file)
+    with pytest.raises(ValueError, match=f"space.*'{space}'.*family_degree"):
+        add_ldrb_fibers(geo, space=space)
+    assert geo.f0 is None and "fibres" not in geo.info
+    r = _run("fibres", file, "--fiber-space", space)
+    assert r.exit_code != 0
+    assert "--fiber-space" in r.output and repr(space) in r.output
+    assert Geometry.from_file(comm, file).f0 is None
+
+
+@pytest.mark.parametrize("space", ["Lagrange_1", "CG_2", "DG_1", "dP_0", "Q_2", "Quad_4"])
+def test_the_space_check_accepts_the_spaces_ldrb_reads(space):
+    from cardiac_geometries.fibers import check_fiber_space
+
+    check_fiber_space(space)
+
+
 def test_fibres_twice_keeps_one_set(file, tmp_path, caplog):
     assert _run("fibres", file).exit_code == 0
     second = _angles_file(Path(comm.bcast(str(tmp_path), root=0)), alpha_endo_lv=60)

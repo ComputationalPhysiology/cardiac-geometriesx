@@ -167,3 +167,18 @@ def test_the_half_turn_does_not_depend_on_round_off(normal, noises):
     for R in turns:
         np.testing.assert_allclose(R @ n, -n, atol=1e-15)
         np.testing.assert_allclose(R, turns[0], atol=1e-15)
+
+
+def test_rotate_refuses_a_missing_base_marker(generated, src, tmp_path):
+    geo = Geometry.from_file(comm, generated["biv"])
+    with pytest.raises(ValueError, match="'NOPE'.*BASE"):
+        geo.rotate(target_normal=[1.0, 0.0, 0.0], base_marker="NOPE")
+    out = comm.bcast(tmp_path, root=0) / "rot.h5"
+    res = CliRunner(env={"COLUMNS": "400"}).invoke(
+        app,
+        ["rotate", str(src), str(out), "--target-normal", "1", "0", "0", "--base-marker", "NOPE"],
+    )
+    assert res.exit_code != 0
+    assert isinstance(res.exception, SystemExit)
+    assert "NOPE" in res.output
+    assert not out.exists()
