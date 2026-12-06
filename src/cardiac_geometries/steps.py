@@ -93,3 +93,19 @@ def rotate_file(
             geo = Geometry.from_folder(comm=comm, folder=src)
     rotated = geo.rotate(target_normal=target_normal, base_marker=base_marker)
     rotated.save(Path(dst))
+
+
+def refine_file(
+    src: Path,
+    dst: Path,
+    *,
+    levels: int,
+    drop: Sequence[str] = (),
+    comm: MPI.Comm = MPI.COMM_WORLD,
+) -> None:
+    """Refine the geometry in the file `src` `levels` times, carrying its tags and fields
+    (:func:`~cardiac_geometries.refine.refine_geometry`), and write it to the file `dst`."""
+    from .refine import refine_geometry
+
+    geo = read_for_update(Path(src), comm)
+    refine_geometry(geo, levels, drop).save(Path(dst))

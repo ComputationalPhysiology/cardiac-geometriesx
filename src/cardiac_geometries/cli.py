@@ -2076,6 +2076,31 @@ def fibres_command(file: Path, ldrb_file: Path | None, fiber_space: str):
         click.echo(f"Wrote fibres to {file}")
 
 
+@click.command(name="refine", help="Refine a geometry file, carrying its tags and fields")
+@click.argument("src", required=True, type=click.Path(exists=True, dir_okay=True))
+@click.argument("dst", required=True, type=click.Path(dir_okay=False, writable=True))
+@click.option("--levels", required=True, type=int, help="Number of uniform refinements (>= 1)")
+@click.option(
+    "--drop",
+    "drop",
+    multiple=True,
+    help="Name of a field to leave out (repeatable). A categorical P1 field must be dropped",
+)
+def refine_command(src: Path, dst: Path, levels: int, drop: tuple[str, ...]):
+    """Refine SRC and write it to the file DST. The cell and facet tags, and P1 and DG0
+    fields, are carried; the fibres are not (run `geox fibres` on DST)."""
+    from .steps import refine_file
+
+    comm = MPI.COMM_WORLD
+    path = _geometry_file(src)
+    try:
+        refine_file(path, Path(dst), levels=levels, drop=drop, comm=comm)
+    except (ValueError, RuntimeError) as e:
+        raise click.ClickException(str(e)) from e
+    if comm.rank == 0:
+        click.echo(f"Wrote {dst}")
+
+
 app.add_command(check_command)
 app.add_command(celltype_command)
 app.add_command(convert_command)
@@ -2095,3 +2120,4 @@ app.add_command(cylinder_elliptical)
 app.add_command(cylinder_racetrack)
 app.add_command(cylinder_D_shaped)
 app.add_command(rotate)
+app.add_command(refine_command)
