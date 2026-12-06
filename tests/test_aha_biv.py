@@ -368,9 +368,13 @@ def test_ukb_cli_aha(tmp_path):
     values = np.unique(np.hstack(MPI.COMM_WORLD.allgather(geo.cfun.values)))
     assert values.tolist() == list(range(1, 20))
 
-    res = runner.invoke(cli.ukb, [str(path / "lv"), "--aha", "--geometry", "lv"])
+    res = CliRunner(env={"COLUMNS": "400"}).invoke(
+        cli.ukb, [str(path / "lv"), "--aha", "--geometry", "lv"]
+    )
     assert res.exit_code != 0
-    assert "biv" in str(res.exception)
+    # reported as an error message, not a traceback
+    assert isinstance(res.exception, SystemExit)
+    assert "AHA segments are only supported for the 'biv' geometry" in res.output
 
 
 def test_biv_aha_missing_landmarks(ukb_geo):
