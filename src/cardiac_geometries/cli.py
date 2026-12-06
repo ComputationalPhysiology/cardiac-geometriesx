@@ -2039,33 +2039,53 @@ def export_command(file: Path, outdir: Path | None):
     help="Function space of the field",
 )
 def celltype_command(file: Path, endo: float, epi: float, space: str):
-    from .celltype import add_celltype
+    from .steps import celltype_file
 
     comm = MPI.COMM_WORLD
     path = _geometry_file(file)
-    geo = _read_geometry(comm, path)
-    if geo.file_format == 0:
-        # It has no unit, and the JSON files beside it would be left describing a format-1 file
-        raise click.ClickException(
-            f"{path} is a geometry file of format 0. Convert it into format 1 with "
-            "`geox convert` first, and run celltype on the result"
-        )
     try:
-        add_celltype(geo, endo=endo, epi=epi, space=space)
-    except ValueError as e:
-        raise click.ClickException(str(e)) from e
-    try:
-        geo.save_replacing(path)
-    except RuntimeError as e:
+        celltype_file(path, endo=endo, epi=epi, space=space, comm=comm)
+    except (ValueError, RuntimeError) as e:
         raise click.ClickException(str(e)) from e
     if comm.rank == 0:
         click.echo(f"Wrote celltype to {file}")
+
+
+@click.command(name="fibres", help="Compute LDRB fibres into a geometry file")
+@click.argument("file", required=True, type=click.Path(exists=True, dir_okay=True))
+@click.option(
+    "--ldrb",
+    "ldrb_file",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False),
+    help="TOML file with the LDRB angles (fenicsx-ldrb's defaults when not given)",
+)
+@click.option(
+    "--fiber-space",
+    default="P_1",
+    show_default=True,
+    help="Function space of the fibres, e.g. P_1, DG_0 or Quadrature_2",
+)
+def fibres_command(file: Path, ldrb_file: Path | None, fiber_space: str):
+    from .fibers.angles import load_ldrb_angles
+    from .steps import fibres_file
+
+    comm = MPI.COMM_WORLD
+    path = _geometry_file(file)
+    try:
+        angles = load_ldrb_angles(Path(ldrb_file)) if ldrb_file is not None else None
+        fibres_file(path, angles=angles, space=fiber_space, comm=comm)
+    except (ValueError, RuntimeError) as e:
+        raise click.ClickException(str(e)) from e
+    if comm.rank == 0:
+        click.echo(f"Wrote fibres to {file}")
 
 
 app.add_command(check_command)
 app.add_command(celltype_command)
 app.add_command(convert_command)
 app.add_command(export_command)
+app.add_command(fibres_command)
 app.add_command(inspect_command)
 app.add_command(lv_ellipsoid)
 app.add_command(lv_ellipsoid_2D)
