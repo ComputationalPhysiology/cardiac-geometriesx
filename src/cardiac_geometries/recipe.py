@@ -24,7 +24,9 @@ import pickle
 import shutil
 import tempfile
 import tomllib
-from collections.abc import Callable, Mapping
+import types
+import typing
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, TypeVar
 
@@ -110,6 +112,9 @@ class Resolved(NamedTuple):
 
 T = TypeVar("T")
 
+#: The defaults that a resolved recipe leaves out: None (TOML has no null), and none at all.
+_NO_DEFAULT = (None, inspect.Parameter.empty)
+
 
 def _on_rank0(comm: MPI.Comm, fn: Callable[[], T]) -> T:
     """``fn()`` on rank 0, its result sent to every rank. If it raises, every rank raises."""
@@ -154,6 +159,87 @@ def generator_keys(name: str) -> tuple[str, ...]:
     return (*(k for k in parameters if k not in skipped), *EXTRA_KEYS.get(name, ()))
 
 
+def _without_none(annotation: Any) -> Any:
+    """``X`` for ``X | None`` (TOML cannot write None); any other annotation as it is."""
+    if typing.get_origin(annotation) in (typing.Union, types.UnionType):
+        args = [a for a in typing.get_args(annotation) if a is not type(None)]
+        return args[0] if len(args) == 1 else Any
+    return annotation
+
+
+def _kind(annotation: Any) -> tuple[str, Any] | None:
+    """``(kind, item)`` of the value an annotation asks for: ``"bool"``, ``"int"``,
+    ``"float"`` or ``"str"`` (item None), ``"array"`` (item: the annotation of each item) or
+    ``"table"`` (item: the annotation of each value); None for a kind not checked."""
+    annotation = _without_none(annotation)
+    for simple in (bool, int, float, str):
+        if annotation is simple:
+            return simple.__name__, None
+    origin = typing.get_origin(annotation) or annotation
+    args = typing.get_args(annotation)
+    if origin in (list, tuple, Sequence):
+        return "array", args[0] if args else Any
+    if origin in (dict, Mapping):
+        return "table", args[1] if len(args) == 2 else Any
+    return None
+
+
+def _describe(annotation: Any) -> str:
+    """The kind `annotation` asks for (:func:`_kind`, which must not be None), in words."""
+    name, item = _kind(annotation) or ("", None)
+    simple = {"bool": "true or false", "int": "an integer", "float": "a number", "str": "a string"}
+    if name in simple:
+        return simple[name]
+    noun, part = ("an array", "items") if name == "array" else ("a table", "values")
+    if _kind(item) is None:
+        return noun
+    return f"{noun} whose {part} are each {_describe(item)}"
+
+
+def _is_of_kind(value: Any, annotation: Any) -> bool:
+    """Whether the TOML value `value` is of the kind `annotation` asks for (:func:`_kind`): an
+    integer is a number, a boolean is neither an integer nor a number."""
+    kind = _kind(annotation)
+    if kind is None:
+        return True
+    name, item = kind
+    if name == "bool":
+        return isinstance(value, bool)
+    if name == "int":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if name == "float":
+        return isinstance(value, int | float) and not isinstance(value, bool)
+    if name == "str":
+        return isinstance(value, str)
+    if name == "array":
+        return isinstance(value, list) and all(_is_of_kind(v, item) for v in value)
+    return isinstance(value, Mapping) and all(_is_of_kind(v, item) for v in value.values())
+
+
+def _check_generator_values(generator: Mapping[str, Any], name: str, where: str) -> None:
+    """Refuse a value of `generator` whose kind differs from its parameter's: the parameter's
+    annotation, else its default's type. The keys checked on their own (``ghost_mode``, the
+    paths and ``fiber_angles``) are left to those checks."""
+    function = GENERATORS[name]
+    hints = typing.get_type_hints(function)
+    parameters = inspect.signature(function).parameters
+    special = (
+        "type",
+        "ghost_mode",
+        "fiber_angles",
+        *PATH_KEYS.get(name, ()),
+        *PATH_TABLE_KEYS.get(name, ()),
+    )
+    for key, value in generator.items():
+        if key in special or key not in parameters:
+            continue
+        annotation = hints.get(key)
+        if annotation is None and parameters[key].default not in _NO_DEFAULT:
+            annotation = type(parameters[key].default)
+        if not _is_of_kind(value, annotation):
+            raise ValueError(f"{key} in {where} is {_describe(annotation)}, not {value!r}")
+
+
 def _check_generator(generator: Mapping[str, Any], has_fibres: bool) -> None:
     if "type" not in generator:
         raise ValueError(f"[generator] needs type, one of {', '.join(GENERATORS)}")
@@ -178,6 +264,7 @@ def _check_generator(generator: Mapping[str, Any], has_fibres: bool) -> None:
                     f"[fibres] replaces the generator's fibre options, so {where} cannot also "
                     f"give {key} (only create_fibers = false)"
                 )
+    _check_generator_values(generator, name, where)
     if "ghost_mode" in generator:
         modes = list(dolfinx.mesh.GhostMode.__members__)
         if generator["ghost_mode"] not in modes:
@@ -304,10 +391,6 @@ def sha256_of(path: Path) -> str:
     else:
         add(path)
     return digest.hexdigest()
-
-
-#: The defaults that a resolved recipe leaves out: None (TOML has no null), and none at all.
-_NO_DEFAULT = (None, inspect.Parameter.empty)
 
 
 def _resolve_generator(

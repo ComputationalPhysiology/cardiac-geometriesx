@@ -396,6 +396,26 @@ REFUSALS = {
     "celltype space": (SOURCE + '[celltype]\nspace = "P_2"\n', "space"),
     "celltype endo": (SOURCE + '[celltype]\nendo = "a"\n', "endo"),
     "not TOML": ("[source\n", "TOML"),
+    "a string for a float": (GENERATOR + 'char_length = "0.5"\n', "char_length"),
+    "a boolean for a float": (GENERATOR + "char_length = true\n", "char_length"),
+    "a string for an integer": (GENERATOR + 'order = "1"\n', "order"),
+    "a float for an integer": (GENERATOR + "order = 1.5\n", "order"),
+    "a boolean for an integer": (GENERATOR + "order = true\n", "order"),
+    "a number for a string": (GENERATOR + "unit = 1\n", "unit"),
+    "a string for a boolean": (GENERATOR + 'create_fibers = "yes"\n', "create_fibers"),
+    "a string for an optional float": (UKB + 'rv_septum_fraction = "half"\n', "rv_septum_fraction"),
+    "a number for an array": (UKB + "score = 1.0\n", "score"),
+    "an array of strings for an array of numbers": (UKB + 'score = ["a"]\n', "score"),
+    "a number for a table": (
+        '[generator]\ntype = "from_volume"\nvolume = "v.vtu"\nfibers = 1\n'
+        '[generator.surfaces]\nEPI = "a.ply"\n',
+        "fibers",
+    ),
+    "a table of numbers for a table of strings": (
+        '[generator]\ntype = "from_volume"\nvolume = "v.vtu"\n[generator.fibers]\nf0 = 1\n'
+        '[generator.surfaces]\nEPI = "a.ply"\n',
+        "fibers",
+    ),
 }
 for _key in GENERATOR_FIBRE_KEYS:
     _value = {"create_fibers": "true", "fiber_angles": "{}"}.get(_key, "1")
@@ -408,6 +428,54 @@ def test_recipe_refusals(tmp_path, text, match):
     path.write_text(text)
     with pytest.raises(ValueError, match=match):
         load_recipe(path)
+
+
+def test_values_of_the_right_kind_load(tmp_path):
+    path = tmp_path / "recipe.toml"
+    path.write_text(GENERATOR + 'char_length = 1\nbase_cut_z = 1.5\norder = 1\nunit = "mm"\n')
+    assert load_recipe(path)["generator"]["char_length"] == 1
+    path.write_text(UKB + "score = [1, -0.5]\nrv_septum_fraction = 0\nclipped = true\n")
+    assert load_recipe(path)["generator"]["score"] == [1, -0.5]
+
+
+def test_every_default_passes_the_kind_check(tmp_path):
+    """A resolved recipe holds the generator's defaults, so each must pass its own check."""
+    for name, function in GENERATORS.items():
+        parameters = inspect.signature(function).parameters
+        defaults = {
+            k: (p.default.name if isinstance(p.default, enum.Enum) else p.default)
+            for k, p in parameters.items()
+            if k not in BUILD_SETS and p.default not in (None, inspect.Parameter.empty)
+        }
+        path = tmp_path / f"{name}.toml"
+        required = {"from_volume": 'volume = "v.vtu"\n[generator.surfaces]\nEPI = "a.ply"\n'}
+        body = "".join(f"{k} = {_toml_value(v)}\n" for k, v in defaults.items())
+        path.write_text(f'[generator]\ntype = "{name}"\n{body}{required.get(name, "")}')
+        load_recipe(path)
+
+
+def _toml_value(value) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return f'"{value}"'
+    return repr(value)
+
+
+def test_a_value_of_the_wrong_kind_fails_before_any_work(tmp_path):
+    folder = comm.bcast(tmp_path, root=0)
+    recipe = _write(folder / "bad.toml", GENERATOR + 'char_length = "0.5"\n')
+    out = folder / "out.h5"
+    with pytest.raises(ValueError, match="char_length"):
+        build(recipe, out, comm=comm)
+    comm.barrier()
+    assert not out.exists()
+    assert not _work_folders(out)
+    r = _run("build", recipe, out)
+    assert r.exit_code != 0
+    assert "char_length" in r.output
+    assert not out.exists()
+    assert not _work_folders(out)
 
 
 def test_the_names(tmp_path):
