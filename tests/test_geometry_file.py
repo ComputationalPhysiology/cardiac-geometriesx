@@ -435,8 +435,6 @@ def test_rotate_keeps_unit_and_info_through_the_cli(tmp_path):
     from click.testing import CliRunner
 
     comm = MPI.COMM_WORLD
-    if comm.size > 1:
-        pytest.skip("rotate works in serial.")
     geo = make_cube_geometry(comm, fibres=False, fields=False)
     # the base is the face z = 0
     mesh = geo.mesh
@@ -449,18 +447,21 @@ def test_rotate_keeps_unit_and_info_through_the_cli(tmp_path):
     geo.markers = {"BASE": (7, 2), "Wall": (1, 3)}
     geo.info = {"mesh_type": "cube"}
     geo.additional_data_info = {}
+    tmp_path = comm.bcast(tmp_path, root=0)
     src = tmp_path / "src"
-    src.mkdir()
+    if comm.rank == 0:
+        src.mkdir()
+    comm.barrier()
     geo.save(src / "geometry.h5")
 
-    out = tmp_path / "rotated"
+    out = comm.bcast(tmp_path, root=0) / "rotated.h5"
     res = CliRunner().invoke(
         cg.cli.rotate,
-        [str(src), "-o", str(out), "--target-normal", "0.0", "1.0", "0.0"],
+        [str(src / "geometry.h5"), str(out), "--target-normal", "0.0", "1.0", "0.0"],
     )
     assert res.exit_code == 0, res.output
-    assert (out / "markers.json").exists() and (out / "info.json").exists()
-    new = Geometry.from_file(comm, out / "geometry.h5")
+    assert [p.name for p in out.parent.iterdir() if "rotated" in p.name] == ["rotated.h5"]
+    new = Geometry.from_file(comm, out)
     assert new.unit == "mm"
     assert new.info["mesh_type"] == "cube"
     assert "rotation_matrix" in new.info
@@ -492,8 +493,6 @@ def test_rotate_cli_reads_an_old_folder_without_a_deprecation_warning(tmp_path):
     from click.testing import CliRunner
 
     comm = MPI.COMM_WORLD
-    if comm.size > 1:
-        pytest.skip("rotate works in serial.")
     geo = make_cube_geometry(comm, fibres=False, fields=False)
     mesh = geo.mesh
     facets = dolfinx.mesh.locate_entities_boundary(
@@ -507,24 +506,29 @@ def test_rotate_cli_reads_an_old_folder_without_a_deprecation_warning(tmp_path):
     mesh.name = "Mesh"
     geo.cfun.name = "Cell tags"
     ffun.name = "Facet tags"
+    tmp_path = comm.bcast(tmp_path, root=0)
     old = tmp_path / "old"
-    old.mkdir()
+    if comm.rank == 0:
+        old.mkdir()
+    comm.barrier()
     utils.save_mesh_to_xdmf(
         comm=comm, fname=old / "mesh.xdmf", mesh=mesh, ct=geo.cfun, ft=ffun, et=None, vt=None
     )
-    (old / "markers.json").write_text(json.dumps(markers))
-    (old / "info.json").write_text(json.dumps({"mesh_type": "cube"}))
+    if comm.rank == 0:
+        (old / "markers.json").write_text(json.dumps(markers))
+        (old / "info.json").write_text(json.dumps({"mesh_type": "cube"}))
+    comm.barrier()
     assert not (old / "geometry.h5").exists() and not (old / "geometry.bp").exists()
 
-    out = tmp_path / "rotated"
+    out = comm.bcast(tmp_path, root=0) / "rotated.h5"
     with warnings.catch_warnings():
         warnings.filterwarnings("error", message=".*(from_folder|save_folder).*")
         res = CliRunner().invoke(
             cg.cli.rotate,
-            [str(old), "-o", str(out), "--target-normal", "0.0", "1.0", "0.0"],
+            [str(old), str(out), "--target-normal", "0.0", "1.0", "0.0"],
         )
     assert res.exit_code == 0, res.output
-    new = Geometry.from_file(comm, out / "geometry.h5")
+    new = Geometry.from_file(comm, out)
     assert new.markers["BASE"] == [7, 2]
     assert "rotation_matrix" in new.info
 

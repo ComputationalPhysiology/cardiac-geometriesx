@@ -13,6 +13,7 @@ from mpi4py import MPI
 
 import dolfinx
 import io4dolfinx
+import numpy as np
 import ufl
 
 from . import utils
@@ -895,4 +896,8 @@ class Geometry:
             info=self.info,
             unit=self.unit,
             additional_data_info={},
+            electrodes={
+                name: (R_matrix @ np.asarray(p, dtype=float)).tolist()
+                for name, p in self.electrodes.items()
+            },
         )

@@ -2,7 +2,6 @@ import functools
 import json
 import logging
 import math
-import warnings
 from importlib.metadata import metadata
 from pathlib import Path
 
@@ -1858,30 +1857,13 @@ def gui():
     sp.run(["streamlit", "run", gui_path.as_posix()])
 
 
-@click.command(help="Rotate a mesh to align with a target normal")
+@click.command(help="Rotate a geometry so that its base normal aligns with a target normal")
 @click.argument(
-    "folder",
+    "src",
     required=True,
-    type=click.Path(
-        file_okay=False,
-        dir_okay=True,
-        writable=True,
-        readable=True,
-        resolve_path=True,
-    ),
+    type=click.Path(exists=True, dir_okay=True, readable=True),
 )
-@click.option(
-    "-o",
-    "--outdir",
-    required=True,
-    type=click.Path(
-        file_okay=False,
-        dir_okay=True,
-        writable=True,
-        readable=True,
-        resolve_path=True,
-    ),
-)
+@click.argument("dst", required=True, type=click.Path(dir_okay=False, writable=True))
 @click.option(
     "--target-normal",
     required=True,
@@ -1903,46 +1885,31 @@ def gui():
     help="Enable verbose output",
     show_default=True,
 )
-@click.option(
-    "--ghost-mode",
-    default=dolfinx.mesh.GhostMode.none,
-    type=click.Choice(
-        dolfinx.mesh.GhostMode,
-        case_sensitive=False,
-    ),
-    help="Ghost mode for the mesh",
-    show_default=True,
-)
-@io_backend_option
 def rotate(
-    folder: Path,
-    outdir: Path,
+    src: Path,
+    dst: Path,
     target_normal: list[float],
     base_marker: str = "BASE",
     verbose: bool = False,
-    ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
-    io_backend: str = DEFAULT_IO_BACKEND,
 ):
-    from .geometry import Geometry
+    """Rotate the geometry in SRC (a geometry file, or a folder holding one) and write it to
+    the file DST, whose suffix (.h5 or .bp) picks the backend."""
+    from .steps import rotate_file
 
     init_logging(verbose=verbose)
     comm = MPI.COMM_WORLD
-
-    path = find_geometry_file(folder)
-    if path is not None:
-        geo = Geometry.from_file(comm=comm, path=path, ghost_mode=ghost_mode)
-    else:
-        # an old folder: mesh.xdmf and the microstructure files
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            geo = Geometry.from_folder(comm=comm, folder=Path(folder), ghost_mode=ghost_mode)
-    rotated = geo.rotate(target_normal=target_normal, base_marker=base_marker)
-    outdir = Path(outdir)
-    outdir.mkdir(parents=True, exist_ok=True)
-    rotated.save(geometry_path(outdir, io_backend), backend=io_backend)
+    try:
+        rotate_file(
+            Path(src),
+            Path(dst),
+            target_normal=target_normal,
+            base_marker=base_marker,
+            comm=comm,
+        )
+    except (ValueError, AssertionError) as e:
+        raise click.ClickException(str(e)) from e
     if comm.rank == 0:
-        (outdir / "markers.json").write_text(json.dumps(rotated.markers, indent=4))
-        (outdir / "info.json").write_text(json.dumps(rotated.info, indent=4))
+        click.echo(f"Wrote {dst}")
 
 
 def _geometry_file(file: Path | str) -> Path:

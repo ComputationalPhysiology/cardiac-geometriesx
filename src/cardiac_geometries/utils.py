@@ -506,9 +506,12 @@ def compute_base_data(
     BaseData
         NamedTuple containing the centroid, vector and normal of the base
     """
+    fdim = mesh.topology.dim - 1
     base_facets = facet_tags.find(marker)
+    # a facet on the boundary between ranks is in every sharing rank's tags: count it once
+    base_facets = base_facets[base_facets < mesh.topology.index_map(fdim).size_local]
     base_midpoints = mesh.comm.gather(
-        dolfinx.mesh.compute_midpoints(mesh, 2, base_facets),
+        dolfinx.mesh.compute_midpoints(mesh, fdim, base_facets),
         root=0,
     )
     base_vector = np.zeros(3)
@@ -549,10 +552,6 @@ def rotate_geometry_and_fields(
     """
     Rotates the mesh and vector fields so that the base normal points in the +x direction.
     """
-    comm = mesh.comm
-    if comm.size > 1:
-        raise NotImplementedError("rotate_geometry_and_fields only works in serial.")
-
     if fields is None:
         fs: list[dolfinx.fem.Function] = []
     else:

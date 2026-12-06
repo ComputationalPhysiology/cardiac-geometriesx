@@ -376,8 +376,6 @@ def test_lv_aha(tmp_path: Path):
 @pytest.mark.parametrize("fiber_space", [None, "P_1"])
 def test_rotate(script, fiber_space, tmp_path: Path):
     comm = MPI.COMM_WORLD
-    if comm.size > 1:
-        return pytest.skip("rotate works in serial.")
     path = comm.bcast(tmp_path, root=0)
     path_orig = path / "original"
     args = [path_orig.as_posix()]
@@ -398,21 +396,20 @@ def test_rotate(script, fiber_space, tmp_path: Path):
     runner = CliRunner()
     res = runner.invoke(script, args)
     assert res.exit_code == 0
-    path_rotated = path / "rotated"
+    path_rotated = path / "rotated.h5"
     args_rot = [
         path_orig.as_posix(),
-        "-o",
         path_rotated.as_posix(),
         "--target-normal",
         "0.0",
         "1.0",
         "0.0",
     ]
-    res = runner.invoke(cli.rotate, args_rot + ["--io-backend", "h5py"])
+    res = runner.invoke(cli.rotate, args_rot)
 
     assert res.exit_code == 0
-    assert (path_rotated / "geometry.h5").exists()
-    geo_rotated = Geometry.from_file(comm, path_rotated / "geometry.h5")
+    assert path_rotated.exists()
+    geo_rotated = Geometry.from_file(comm, path_rotated)
     assert geo_rotated.mesh.geometry.dim == 3
     if fiber_space is not None:
         assert geo_rotated.f0 is not None
