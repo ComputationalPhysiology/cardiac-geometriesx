@@ -2101,6 +2101,25 @@ def refine_command(src: Path, dst: Path, levels: int, drop: tuple[str, ...]):
         click.echo(f"Wrote {dst}")
 
 
+@click.command(name="build", help="Build a geometry file from a recipe")
+@click.argument("recipe", required=True, type=click.Path(exists=True, dir_okay=False))
+@click.argument("out", required=True, type=click.Path())
+def build_command(recipe: Path, out: Path):
+    """Build the geometry file OUT (its suffix, .h5 or .bp, picks the backend) from the TOML
+    recipe RECIPE: a [generator] or a [source], then any of [rotate], [refine], [fibres] and
+    [celltype], run in that order. Relative paths in the recipe are read from its folder."""
+    from .recipe import build
+
+    comm = MPI.COMM_WORLD
+    try:
+        build(Path(recipe), Path(out), comm=comm)
+    except (ValueError, FileNotFoundError, RuntimeError, AssertionError) as e:
+        raise click.ClickException(str(e)) from e
+    if comm.rank == 0:
+        click.echo(f"Wrote {out}")
+
+
+app.add_command(build_command)
 app.add_command(check_command)
 app.add_command(celltype_command)
 app.add_command(convert_command)
