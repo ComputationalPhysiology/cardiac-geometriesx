@@ -20,7 +20,6 @@ import inspect
 import logging
 import math
 import os
-import pickle
 import shutil
 import tempfile
 import tomllib
@@ -47,6 +46,7 @@ from .geometry import (
 from .metadata import FORMAT, read_metadata, write_metadata
 from .standard import CELLTYPE_SPACES
 from .steps import celltype_file, fibres_file, read_for_update, refine_file, rotate_file
+from .utils import on_rank0
 
 logger = logging.getLogger(__name__)
 
@@ -130,19 +130,9 @@ _NO_DEFAULT = (None, inspect.Parameter.empty)
 def _on_rank0(comm: MPI.Comm, fn: Callable[[], T]) -> T:
     """``fn()`` on rank 0, its result sent to every rank. If it raises, every rank raises."""
     result: T | None = None
-    error: BaseException | None = None
-    if comm.rank == 0:
-        try:
+    with on_rank0(comm) as active:
+        if active:
             result = fn()
-        except Exception as e:
-            try:
-                pickle.dumps(e)
-                error = e
-            except Exception:
-                error = RuntimeError(f"{type(e).__name__}: {e}")
-    error = comm.bcast(error, root=0)
-    if error is not None:
-        raise error
     return comm.bcast(result, root=0)  # type: ignore[return-value]
 
 

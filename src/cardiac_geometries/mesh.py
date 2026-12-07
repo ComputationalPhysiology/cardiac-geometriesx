@@ -22,6 +22,7 @@ from .geometry import DEFAULT_IO_BACKEND, Geometry, geometry_path, save_geometry
 from .input_tables import DATA_FIELD_KEYS, check_field_keys
 from .metadata import UNITS
 from .standard import FIBER_NAMES, FIELD_INFO_KEYS
+from .utils import on_rank0
 
 meta = metadata("cardiac-geometriesx")
 __version__ = meta["Version"]
@@ -172,8 +173,9 @@ def _check_unit(unit: str | None) -> None:
 def _check_reuse(outdir: Path, expected: dict, aha: bool, comm: MPI.Comm) -> None:
     """Check on rank 0 that `outdir` holds a mesh made with `expected`; every rank raises if not."""
     error = None
-    if comm.rank == 0:
-        error = _reuse_error(outdir, expected, aha)
+    with on_rank0(comm) as active:
+        if active:
+            error = _reuse_error(outdir, expected, aha)
     error = comm.bcast(error, root=0)
     if error is not None:
         kind, msg = error
@@ -461,45 +463,45 @@ def ukb(
         )
     else:
         with dolfinx.common.Timer(TIMER_MESH):
-            if comm.rank == 0:
-                surf_args = [
-                    "surf",
-                    str(outdir),
-                    "--mode",
-                    str(mode),
-                    "--std",
-                    str(std),
-                    "--case",
-                    case,
-                    "--geometry",
-                    geometry,
-                    "--refine",
-                    str(refine),
-                ]
-                if use_burns:
-                    surf_args.extend(["--use-burns", "--burns-path", str(burns_path)])
-                if score is not None:
-                    surf_args.extend(["--score", *map(str, score)])
+            with on_rank0(comm) as active:
+                if active:
+                    surf_args = [
+                        "surf",
+                        str(outdir),
+                        "--mode",
+                        str(mode),
+                        "--std",
+                        str(std),
+                        "--case",
+                        case,
+                        "--geometry",
+                        geometry,
+                        "--refine",
+                        str(refine),
+                    ]
+                    if use_burns:
+                        surf_args.extend(["--use-burns", "--burns-path", str(burns_path)])
+                    if score is not None:
+                        surf_args.extend(["--score", *map(str, score)])
 
-                ukb.cli.main(surf_args)
-                mesh_args = [
-                    "mesh",
-                    str(outdir),
-                    "--case",
-                    case,
-                    "--char_length_max",
-                    str(char_length_max),
-                    "--char_length_min",
-                    str(char_length_min),
-                    "--order",
-                    str(order),
-                ]
-                if clipped:
-                    ukb.cli.main(["clip", str(outdir), "--case", case, "--smooth"])
-                    mesh_args.append("--clipped")
+                    ukb.cli.main(surf_args)
+                    mesh_args = [
+                        "mesh",
+                        str(outdir),
+                        "--case",
+                        case,
+                        "--char_length_max",
+                        str(char_length_max),
+                        "--char_length_min",
+                        str(char_length_min),
+                        "--order",
+                        str(order),
+                    ]
+                    if clipped:
+                        ukb.cli.main(["clip", str(outdir), "--case", case, "--smooth"])
+                        mesh_args.append("--clipped")
 
-                ukb.cli.main(mesh_args)
-            comm.barrier()
+                    ukb.cli.main(mesh_args)
     outdir = Path(outdir)
     if clipped:
         mesh_name = outdir / f"{case}_clipped.msh"
@@ -586,10 +588,10 @@ def ukb(
             n0=fibers.get("n0", None),
         )
         # Written last, so a folder with info.json holds a complete result (see reuse_mesh)
-        if comm.rank == 0:
-            (outdir / "markers.json").write_text(json.dumps(markers, default=utils.json_serial))
-            (outdir / "info.json").write_text(json.dumps(info, default=utils.json_serial))
-        comm.barrier()
+        with on_rank0(comm) as active:
+            if active:
+                (outdir / "markers.json").write_text(json.dumps(markers, default=utils.json_serial))
+                (outdir / "info.json").write_text(json.dumps(info, default=utils.json_serial))
     # geo = Geometry.from_folder(comm=comm, folder=outdir, ghost_mode=ghost_mode)
     # return geo
     return Geometry(
@@ -711,43 +713,43 @@ def biv_ellipsoid(
         "timestamp": datetime.datetime.now().isoformat(),
         "ghost_mode": ghost_mode.name,
     }
-    if comm.rank == 0:
-        outdir.mkdir(exist_ok=True, parents=True)
+    with on_rank0(comm) as active:
+        if active:
+            outdir.mkdir(exist_ok=True, parents=True)
 
-        with open(outdir / "info.json", "w") as f:
-            json.dump(
-                info,
-                f,
-                indent=2,
-                default=utils.json_serial,
+            with open(outdir / "info.json", "w") as f:
+                json.dump(
+                    info,
+                    f,
+                    indent=2,
+                    default=utils.json_serial,
+                )
+
+            cgc.biv_ellipsoid(
+                mesh_name=mesh_name.as_posix(),
+                char_length=char_length,
+                base_cut_z=base_cut_z,
+                box_size=box_size,
+                rv_wall_thickness=rv_wall_thickness,
+                lv_wall_thickness=lv_wall_thickness,
+                rv_offset_x=rv_offset_x,
+                lv_radius_x=lv_radius_x,
+                lv_radius_y=lv_radius_y,
+                lv_radius_z=lv_radius_z,
+                rv_radius_x=rv_radius_x,
+                rv_radius_y=rv_radius_y,
+                rv_radius_z=rv_radius_z,
+                verbose=verbose,
+                order=order,
             )
-
-        cgc.biv_ellipsoid(
-            mesh_name=mesh_name.as_posix(),
-            char_length=char_length,
-            base_cut_z=base_cut_z,
-            box_size=box_size,
-            rv_wall_thickness=rv_wall_thickness,
-            lv_wall_thickness=lv_wall_thickness,
-            rv_offset_x=rv_offset_x,
-            lv_radius_x=lv_radius_x,
-            lv_radius_y=lv_radius_y,
-            lv_radius_z=lv_radius_z,
-            rv_radius_x=rv_radius_x,
-            rv_radius_y=rv_radius_y,
-            rv_radius_z=rv_radius_z,
-            verbose=verbose,
-            order=order,
-        )
-    comm.barrier()
     geometry = utils.gmsh2dolfin(
         comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
     )
 
-    if comm.rank == 0:
-        with open(outdir / "markers.json", "w") as f:
-            json.dump(geometry.markers, f, default=utils.json_serial)
-    comm.barrier()
+    with on_rank0(comm) as active:
+        if active:
+            with open(outdir / "markers.json", "w") as f:
+                json.dump(geometry.markers, f, default=utils.json_serial)
     fibers = {}
     if create_fibers:
         try:
@@ -912,32 +914,32 @@ def lv_ellipsoid(
         "timestamp": datetime.datetime.now().isoformat(),
         "ghost_mode": ghost_mode.name,
     }
-    if comm.rank == 0:
-        outdir.mkdir(exist_ok=True, parents=True)
+    with on_rank0(comm) as active:
+        if active:
+            outdir.mkdir(exist_ok=True, parents=True)
 
-        with open(outdir / "info.json", "w") as f:
-            json.dump(
-                info,
-                f,
-                indent=2,
-                default=utils.json_serial,
+            with open(outdir / "info.json", "w") as f:
+                json.dump(
+                    info,
+                    f,
+                    indent=2,
+                    default=utils.json_serial,
+                )
+
+            cgc.lv_ellipsoid(
+                mesh_name=mesh_name.as_posix(),
+                r_short_endo=r_short_endo,
+                r_short_epi=r_short_epi,
+                r_long_endo=r_long_endo,
+                r_long_epi=r_long_epi,
+                mu_base_endo=mu_base_endo,
+                mu_base_epi=mu_base_epi,
+                mu_apex_endo=mu_apex_endo,
+                mu_apex_epi=mu_apex_epi,
+                psize_ref=psize_ref,
+                verbose=verbose,
+                order=order,
             )
-
-        cgc.lv_ellipsoid(
-            mesh_name=mesh_name.as_posix(),
-            r_short_endo=r_short_endo,
-            r_short_epi=r_short_epi,
-            r_long_endo=r_long_endo,
-            r_long_epi=r_long_epi,
-            mu_base_endo=mu_base_endo,
-            mu_base_epi=mu_base_epi,
-            mu_apex_endo=mu_apex_endo,
-            mu_apex_epi=mu_apex_epi,
-            psize_ref=psize_ref,
-            verbose=verbose,
-            order=order,
-        )
-    comm.barrier()
 
     geometry = utils.gmsh2dolfin(
         comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
@@ -966,9 +968,10 @@ def lv_ellipsoid(
     else:
         markers = geometry.markers
 
-    if comm.rank == 0:
-        with open(outdir / "markers.json", "w") as f:
-            json.dump(markers, f, default=utils.json_serial)
+    with on_rank0(comm) as active:
+        if active:
+            with open(outdir / "markers.json", "w") as f:
+                json.dump(markers, f, default=utils.json_serial)
 
     if create_fibers:
         from .fibers.lv_ellipsoid import create_microstructure
@@ -1152,40 +1155,41 @@ def lv_ellipsoid_2D(
         "timestamp": datetime.datetime.now().isoformat(),
         "ghost_mode": ghost_mode.name,
     }
-    if comm.rank == 0:
-        outdir.mkdir(exist_ok=True, parents=True)
+    with on_rank0(comm) as active:
+        if active:
+            outdir.mkdir(exist_ok=True, parents=True)
 
-        with open(outdir / "info.json", "w") as f:
-            json.dump(
-                info,
-                f,
-                indent=2,
-                default=utils.json_serial,
+            with open(outdir / "info.json", "w") as f:
+                json.dump(
+                    info,
+                    f,
+                    indent=2,
+                    default=utils.json_serial,
+                )
+
+            cgc.lv_ellipsoid_2D(
+                mesh_name=mesh_name.as_posix(),
+                r_short_endo=r_short_endo,
+                r_short_epi=r_short_epi,
+                r_long_endo=r_long_endo,
+                r_long_epi=r_long_epi,
+                mu_base_endo=mu_base_endo,
+                mu_base_epi=mu_base_epi,
+                mu_apex_endo=mu_apex_endo,
+                mu_apex_epi=mu_apex_epi,
+                psize_ref=psize_ref,
+                verbose=verbose,
+                order=order,
             )
-
-        cgc.lv_ellipsoid_2D(
-            mesh_name=mesh_name.as_posix(),
-            r_short_endo=r_short_endo,
-            r_short_epi=r_short_epi,
-            r_long_endo=r_long_endo,
-            r_long_epi=r_long_epi,
-            mu_base_endo=mu_base_endo,
-            mu_base_epi=mu_base_epi,
-            mu_apex_endo=mu_apex_endo,
-            mu_apex_epi=mu_apex_epi,
-            psize_ref=psize_ref,
-            verbose=verbose,
-            order=order,
-        )
-    comm.barrier()
 
     geometry = utils.gmsh2dolfin(
         comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, gdim=2, write_xdmf=False
     )
 
-    if comm.rank == 0:
-        with open(outdir / "markers.json", "w") as f:
-            json.dump(geometry.markers, f, default=utils.json_serial)
+    with on_rank0(comm) as active:
+        if active:
+            with open(outdir / "markers.json", "w") as f:
+                json.dump(geometry.markers, f, default=utils.json_serial)
 
     f0 = s0 = n0 = None
     if create_fibers:
@@ -1398,28 +1402,28 @@ def slab(
         "timestamp": datetime.datetime.now().isoformat(),
         "ghost_mode": ghost_mode.name,
     }
-    if comm.rank == 0:
-        outdir.mkdir(exist_ok=True, parents=True)
+    with on_rank0(comm) as active:
+        if active:
+            outdir.mkdir(exist_ok=True, parents=True)
 
-        with open(outdir / "info.json", "w") as f:
-            json.dump(
-                info,
-                f,
-                indent=2,
-                default=utils.json_serial,
-            )
+            with open(outdir / "info.json", "w") as f:
+                json.dump(
+                    info,
+                    f,
+                    indent=2,
+                    default=utils.json_serial,
+                )
 
-        if not use_dolfinx:
-            cgc.slab(
-                mesh_name=mesh_name.as_posix(),
-                lx=lx,
-                ly=ly,
-                lz=lz,
-                dx=dx,
-                verbose=verbose,
-                order=order,
-            )
-    comm.barrier()
+            if not use_dolfinx:
+                cgc.slab(
+                    mesh_name=mesh_name.as_posix(),
+                    lx=lx,
+                    ly=ly,
+                    lz=lz,
+                    dx=dx,
+                    verbose=verbose,
+                    order=order,
+                )
 
     if use_dolfinx:
         geometry = slab_dolfinx(
@@ -1439,9 +1443,10 @@ def slab(
             comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
         )
 
-    if comm.rank == 0:
-        with open(outdir / "markers.json", "w") as f:
-            json.dump(geometry.markers, f, default=utils.json_serial)
+    with on_rank0(comm) as active:
+        if active:
+            with open(outdir / "markers.json", "w") as f:
+                json.dump(geometry.markers, f, default=utils.json_serial)
 
     fibers = {}
     if create_fibers:
@@ -1565,38 +1570,39 @@ def slab_in_bath(
         "timestamp": datetime.datetime.now().isoformat(),
         "ghost_mode": ghost_mode.name,
     }
-    if comm.rank == 0:
-        outdir.mkdir(exist_ok=True, parents=True)
+    with on_rank0(comm) as active:
+        if active:
+            outdir.mkdir(exist_ok=True, parents=True)
 
-        with open(outdir / "info.json", "w") as f:
-            json.dump(
-                info,
-                f,
-                indent=2,
-                default=utils.json_serial,
+            with open(outdir / "info.json", "w") as f:
+                json.dump(
+                    info,
+                    f,
+                    indent=2,
+                    default=utils.json_serial,
+                )
+
+            cgc.slab_in_bath(
+                mesh_name=mesh_name.as_posix(),
+                lx=lx,
+                ly=ly,
+                lz=lz,
+                bx=bx,
+                by=by,
+                bz=bz,
+                dx=dx,
+                verbose=verbose,
+                order=order,
             )
-
-        cgc.slab_in_bath(
-            mesh_name=mesh_name.as_posix(),
-            lx=lx,
-            ly=ly,
-            lz=lz,
-            bx=bx,
-            by=by,
-            bz=bz,
-            dx=dx,
-            verbose=verbose,
-            order=order,
-        )
 
     geometry = utils.gmsh2dolfin(
         comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
     )
 
-    if comm.rank == 0:
-        with open(outdir / "markers.json", "w") as f:
-            json.dump(geometry.markers, f, default=utils.json_serial)
-    comm.barrier()
+    with on_rank0(comm) as active:
+        if active:
+            with open(outdir / "markers.json", "w") as f:
+                json.dump(geometry.markers, f, default=utils.json_serial)
 
     save_geometry(
         unit=unit,
@@ -1713,37 +1719,38 @@ def cylinder(
         "timestamp": datetime.datetime.now().isoformat(),
         "ghost_mode": ghost_mode.name,
     }
-    if comm.rank == 0:
-        outdir.mkdir(exist_ok=True, parents=True)
+    with on_rank0(comm) as active:
+        if active:
+            outdir.mkdir(exist_ok=True, parents=True)
 
-        with open(outdir / "info.json", "w") as f:
-            json.dump(
-                info,
-                f,
-                indent=2,
-                default=utils.json_serial,
+            with open(outdir / "info.json", "w") as f:
+                json.dump(
+                    info,
+                    f,
+                    indent=2,
+                    default=utils.json_serial,
+                )
+
+            cgc.cylinder(
+                inner_radius=r_inner,
+                outer_radius=r_outer,
+                height=height,
+                floor_thickness=floor_thickness,
+                roof_thickness=roof_thickness,
+                mesh_name=mesh_name.as_posix(),
+                char_length=char_length,
+                verbose=verbose,
+                order=order,
             )
-
-        cgc.cylinder(
-            inner_radius=r_inner,
-            outer_radius=r_outer,
-            height=height,
-            floor_thickness=floor_thickness,
-            roof_thickness=roof_thickness,
-            mesh_name=mesh_name.as_posix(),
-            char_length=char_length,
-            verbose=verbose,
-            order=order,
-        )
-    comm.barrier()
 
     geometry = utils.gmsh2dolfin(
         comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
     )
 
-    if comm.rank == 0:
-        with open(outdir / "markers.json", "w") as f:
-            json.dump(geometry.markers, f, default=utils.json_serial)
+    with on_rank0(comm) as active:
+        if active:
+            with open(outdir / "markers.json", "w") as f:
+                json.dump(geometry.markers, f, default=utils.json_serial)
 
     fibers = {}
     if create_fibers:
@@ -1876,35 +1883,36 @@ def cylinder_elliptical(
         "cardiac_geometry_version": __version__,
         "timestamp": datetime.datetime.now().isoformat(),
     }
-    if comm.rank == 0:
-        outdir.mkdir(exist_ok=True, parents=True)
+    with on_rank0(comm) as active:
+        if active:
+            outdir.mkdir(exist_ok=True, parents=True)
 
-        with open(outdir / "info.json", "w") as f:
-            json.dump(
-                info,
-                f,
-                indent=2,
-                default=utils.json_serial,
+            with open(outdir / "info.json", "w") as f:
+                json.dump(
+                    info,
+                    f,
+                    indent=2,
+                    default=utils.json_serial,
+                )
+
+            cgc.cylinder_elliptical(
+                inner_radius_x=r_inner_x,
+                inner_radius_y=r_inner_y,
+                outer_radius_x=r_outer_x,
+                outer_radius_y=r_outer_y,
+                height=height,
+                mesh_name=mesh_name.as_posix(),
+                char_length=char_length,
+                verbose=verbose,
+                order=order,
             )
-
-        cgc.cylinder_elliptical(
-            inner_radius_x=r_inner_x,
-            inner_radius_y=r_inner_y,
-            outer_radius_x=r_outer_x,
-            outer_radius_y=r_outer_y,
-            height=height,
-            mesh_name=mesh_name.as_posix(),
-            char_length=char_length,
-            verbose=verbose,
-            order=order,
-        )
-    comm.barrier()
 
     geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, write_xdmf=False)
 
-    if comm.rank == 0:
-        with open(outdir / "markers.json", "w") as f:
-            json.dump(geometry.markers, f, default=utils.json_serial)
+    with on_rank0(comm) as active:
+        if active:
+            with open(outdir / "markers.json", "w") as f:
+                json.dump(geometry.markers, f, default=utils.json_serial)
 
     fibers = {}
     if create_fibers:
@@ -2043,40 +2051,40 @@ def cylinder_racetrack(
         "timestamp": datetime.datetime.now().isoformat(),
         "ghost_mode": ghost_mode.name,
     }
-    if comm.rank == 0:
-        outdir.mkdir(exist_ok=True, parents=True)
+    with on_rank0(comm) as active:
+        if active:
+            outdir.mkdir(exist_ok=True, parents=True)
 
-        with open(outdir / "info.json", "w") as f:
-            json.dump(
-                info,
-                f,
-                indent=2,
-                default=utils.json_serial,
+            with open(outdir / "info.json", "w") as f:
+                json.dump(
+                    info,
+                    f,
+                    indent=2,
+                    default=utils.json_serial,
+                )
+
+            cgc.cylinder_cut(
+                inner_radius=r_inner,
+                outer_radius=r_outer,
+                inner_flat_face_distance=inner_flat_face_distance,
+                outer_flat_face_distance=outer_flat_face_distance,
+                height=height,
+                mesh_name=mesh_name.as_posix(),
+                char_length=char_length,
+                verbose=verbose,
+                order=order,
+                mode="racetrack",
+                fillet_radius=fillet_radius,
             )
-
-        cgc.cylinder_cut(
-            inner_radius=r_inner,
-            outer_radius=r_outer,
-            inner_flat_face_distance=inner_flat_face_distance,
-            outer_flat_face_distance=outer_flat_face_distance,
-            height=height,
-            mesh_name=mesh_name.as_posix(),
-            char_length=char_length,
-            verbose=verbose,
-            order=order,
-            mode="racetrack",
-            fillet_radius=fillet_radius,
-        )
-
-    comm.barrier()
 
     geometry = utils.gmsh2dolfin(
         comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
     )
 
-    if comm.rank == 0:
-        with open(outdir / "markers.json", "w") as f:
-            json.dump(geometry.markers, f, default=utils.json_serial)
+    with on_rank0(comm) as active:
+        if active:
+            with open(outdir / "markers.json", "w") as f:
+                json.dump(geometry.markers, f, default=utils.json_serial)
 
     fibers = {}
     if create_fibers:
@@ -2231,57 +2239,57 @@ def cylinder_D_shaped(
         "timestamp": datetime.datetime.now().isoformat(),
         "ghost_mode": ghost_mode.name,
     }
-    if comm.rank == 0:
-        outdir.mkdir(exist_ok=True, parents=True)
+    with on_rank0(comm) as active:
+        if active:
+            outdir.mkdir(exist_ok=True, parents=True)
 
-        with open(outdir / "info.json", "w") as f:
-            json.dump(
-                info,
-                f,
-                indent=2,
-                default=utils.json_serial,
-            )
+            with open(outdir / "info.json", "w") as f:
+                json.dump(
+                    info,
+                    f,
+                    indent=2,
+                    default=utils.json_serial,
+                )
 
-        if fillet_radius is not None and np.isclose(fillet_radius, 0.0):
-            cgc.cylinder_D_shaped(
-                inner_radius=r_inner,
-                outer_radius=r_outer,
-                inner_flat_face_distance=inner_flat_face_distance,
-                outer_flat_face_distance=outer_flat_face_distance,
-                floor_thickness=floor_thickness,
-                roof_thickness=roof_thickness,
-                height=height,
-                mesh_name=mesh_name.as_posix(),
-                char_length=char_length,
-                verbose=verbose,
-                order=order,
-            )
-        else:
-            cgc.cylinder_cut(
-                inner_radius=r_inner,
-                outer_radius=r_outer,
-                inner_flat_face_distance=inner_flat_face_distance,
-                outer_flat_face_distance=outer_flat_face_distance,
-                floor_thickness=floor_thickness,
-                roof_thickness=roof_thickness,
-                height=height,
-                mesh_name=mesh_name.as_posix(),
-                char_length=char_length,
-                verbose=verbose,
-                order=order,
-                mode="d_shaped",
-                fillet_radius=fillet_radius,
-            )
-
-    comm.barrier()
+            if fillet_radius is not None and np.isclose(fillet_radius, 0.0):
+                cgc.cylinder_D_shaped(
+                    inner_radius=r_inner,
+                    outer_radius=r_outer,
+                    inner_flat_face_distance=inner_flat_face_distance,
+                    outer_flat_face_distance=outer_flat_face_distance,
+                    floor_thickness=floor_thickness,
+                    roof_thickness=roof_thickness,
+                    height=height,
+                    mesh_name=mesh_name.as_posix(),
+                    char_length=char_length,
+                    verbose=verbose,
+                    order=order,
+                )
+            else:
+                cgc.cylinder_cut(
+                    inner_radius=r_inner,
+                    outer_radius=r_outer,
+                    inner_flat_face_distance=inner_flat_face_distance,
+                    outer_flat_face_distance=outer_flat_face_distance,
+                    floor_thickness=floor_thickness,
+                    roof_thickness=roof_thickness,
+                    height=height,
+                    mesh_name=mesh_name.as_posix(),
+                    char_length=char_length,
+                    verbose=verbose,
+                    order=order,
+                    mode="d_shaped",
+                    fillet_radius=fillet_radius,
+                )
 
     geometry = utils.gmsh2dolfin(
         comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
     )
 
-    if comm.rank == 0:
-        with open(outdir / "markers.json", "w") as f:
-            json.dump(geometry.markers, f, default=utils.json_serial)
+    with on_rank0(comm) as active:
+        if active:
+            with open(outdir / "markers.json", "w") as f:
+                json.dump(geometry.markers, f, default=utils.json_serial)
 
     fibers = {}
     if create_fibers:
@@ -2396,16 +2404,12 @@ def _array_names(volume: Path, comm: MPI.Comm) -> tuple[list[str], list[str]]:
     """The names of the point data and of the cell data in `volume`, read on rank 0."""
     import pyvista
 
-    names: tuple[list[str], list[str]] | Exception | None = None
-    if comm.rank == 0:
-        try:
+    names: tuple[list[str], list[str]] | None = None
+    with on_rank0(comm) as active:
+        if active:
             grid = pyvista.read(volume)
             names = (list(grid.point_data), list(grid.cell_data))
-        except Exception as e:
-            names = e
     names = comm.bcast(names, root=0)
-    if isinstance(names, Exception):
-        raise names
     assert names is not None
     return names
 
@@ -2565,22 +2569,17 @@ def from_volume(
         raise ValueError("Give exactly one of surfaces and rule")
     _check_volume_data(cell_tags, cell_names, fibers, fields, create_fibers)
     outdir = Path(outdir)
-    if comm.rank == 0:
-        outdir.mkdir(parents=True, exist_ok=True)
+    with on_rank0(comm) as active:
+        if active:
+            outdir.mkdir(parents=True, exist_ok=True)
 
     # Surfaces are read on rank 0 (so a reading error is raised on every rank) and sent to all
     surface_data: dict | None = None
-    error: Exception | None = None
     if surfaces is not None:
         with dolfinx.common.Timer(TIMER_READ_SURFACES):
-            if comm.rank == 0:
-                try:
+            with on_rank0(comm) as active:
+                if active:
                     surface_data = _read_surfaces(surfaces, scale)
-                except Exception as e:
-                    error = e
-            error = comm.bcast(error, root=0)
-            if error is not None:
-                raise error
             surface_data = comm.bcast(surface_data, root=0)
 
     try:
@@ -2680,9 +2679,10 @@ def from_volume(
         "cardiac_geometry_version": __version__,
         "timestamp": datetime.datetime.now().isoformat(),
     }
-    if comm.rank == 0:
-        (outdir / "markers.json").write_text(json.dumps(markers, default=utils.json_serial))
-        (outdir / "info.json").write_text(json.dumps(info, default=utils.json_serial))
+    with on_rank0(comm) as active:
+        if active:
+            (outdir / "markers.json").write_text(json.dumps(markers, default=utils.json_serial))
+            (outdir / "info.json").write_text(json.dumps(info, default=utils.json_serial))
 
     if create_fibers:
         from .fibers import ldrb_fibers

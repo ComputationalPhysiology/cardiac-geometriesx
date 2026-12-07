@@ -1,3 +1,4 @@
+import pickle
 import tempfile
 import typing
 import xml.etree.ElementTree as ET
@@ -5,7 +6,7 @@ from contextlib import contextmanager
 from enum import IntEnum
 from functools import lru_cache
 from pathlib import Path
-from typing import Iterable, NamedTuple
+from typing import Callable, Iterable, NamedTuple
 
 from mpi4py import MPI
 
@@ -651,3 +652,42 @@ def rotate_geometry_and_fields(
     logger.info(f"Rotated geometry. Base normal {current_normal} aligned to {target_normal}")
     logger.debug(f"Rotation matrix:\n{R_matrix}")
     return mesh, R_matrix, new_fields
+
+
+def _portable(error: BaseException) -> BaseException:
+    """`error` if it can be pickled, else a `RuntimeError` naming its type and message."""
+    try:
+        pickle.dumps(error)
+    except Exception:
+        return RuntimeError(f"{type(error).__name__}: {error}")
+    return error
+
+
+@contextmanager
+def on_rank0(comm: MPI.Comm, cleanup: Callable[[], None] | None = None):
+    """Run a block on rank 0 and make every rank learn whether it succeeded.
+
+    Use it as ``with on_rank0(comm) as active:`` and write the body as ``if active: ...``
+    (`active` is True on rank 0 only; a ``with`` cannot skip its body). On leaving, every
+    rank takes part in one collective. If rank 0's body raised, `cleanup` (if given) runs on
+    every rank and the exception is raised on every rank: rank 0 re-raises its own, the
+    others a copy. Otherwise it is a barrier. An exception raised in the body on another
+    rank is re-raised there after the collective, so it cannot leave the others waiting.
+    """
+    error: BaseException | None = None
+    try:
+        yield comm.rank == 0
+    except BaseException as e:
+        error = e
+    portable = _portable(error) if comm.rank == 0 and error is not None else None
+    root_error = comm.bcast(portable, root=0)
+    if root_error is not None:
+        if cleanup is not None:
+            cleanup()
+        if comm.rank == 0 and portable is error:
+            raise error  # type: ignore[misc]
+        raise root_error from error
+    if error is not None:
+        if cleanup is not None:
+            cleanup()
+        raise error

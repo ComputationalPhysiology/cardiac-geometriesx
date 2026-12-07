@@ -172,7 +172,9 @@ the file's markers and info to read without opening the file (`ukb --reuse-mesh`
 **MPI.** Reading, writing, `inspect`, `check`, `celltype`, `rotate`, `refine`, `fibres` and
 `build`, and the `steps` functions they wrap, run under MPI, so a simulator can call `check` when
 it loads a geometry, and build a geometry on the ranks it runs on. `export` and `convert` are
-one-off preparation and raise `RuntimeError` on more than one rank.
+one-off preparation and raise `RuntimeError` on more than one rank. A generator that fails on
+rank 0 (gmsh rejecting a value, say) raises the same error on every rank instead of leaving the
+others waiting.
 
 ### inspect
 
