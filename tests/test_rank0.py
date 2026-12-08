@@ -134,3 +134,84 @@ def test_two_ranks_do_not_hang(tmp_path):
         env=os.environ,
     )
     assert result.stdout.count("RAISED") == 2, result.stdout + result.stderr
+
+
+def _remove_failing_on(monkeypatch, word):
+    """Make the removal that save does on rank 0 fail for a path whose name holds `word`."""
+    import cardiac_geometries.geometry as geometry
+
+    real = geometry._remove_path
+
+    def remove(path):
+        if word in path.name:
+            raise OSError(f"cannot remove {path}")
+        real(path)
+
+    monkeypatch.setattr(geometry, "_remove_path", remove)
+
+
+def test_a_save_failing_on_rank0_raises_everywhere(tmp_path, monkeypatch):
+    from conftest import make_cube_geometry
+
+    path = Path(comm.bcast(str(tmp_path), root=0)) / "cube.h5"
+    geo = make_cube_geometry(comm, fibers=False, fields=False)
+    _remove_failing_on(monkeypatch, "cube")
+    with pytest.raises(OSError, match="cannot remove"):
+        geo.save(path)
+
+
+BUILD_FAILING_ON_RANK0 = """
+import sys
+from pathlib import Path
+
+from mpi4py import MPI
+
+sys.path.insert(0, {tests!r})
+import cardiac_geometries.geometry as geometry
+from conftest import make_cube_geometry
+from cardiac_geometries.recipe import build
+
+comm = MPI.COMM_WORLD
+tmp = Path({tmp!r})
+if comm.rank == 0:
+    (tmp / "r.toml").write_text('[source]\\nfile = "cube.h5"\\n[refine]\\nlevels = 1\\n')
+comm.barrier()
+make_cube_geometry(comm, fibers=False, fields=False).save(tmp / "cube.h5")
+real = geometry._remove_path
+
+
+def remove(path):
+    if "refine" in path.name:  # the file of the [refine] step, saved on every rank
+        raise OSError(f"cannot remove {{path}}")
+    real(path)
+
+
+geometry._remove_path = remove
+try:
+    build(tmp / "r.toml", tmp / "out.h5", comm=comm)
+except Exception as e:
+    print("RAISED", comm.rank, type(e).__name__, flush=True)
+"""
+
+
+def test_a_build_step_failing_on_rank0_does_not_hang(tmp_path):
+    """A step's save failing on rank 0 alone, in a build on two ranks in a subprocess, with a
+    timeout: every rank raises, and the work folder is removed."""
+    if comm.size > 1:
+        pytest.skip("starts its own ranks")
+    mpirun = subprocess.run(["which", "mpirun"], capture_output=True, text=True).stdout.strip()
+    if not mpirun:
+        pytest.skip("no mpirun")
+    script = tmp_path / "fail.py"
+    tests = str(Path(__file__).parent)
+    script.write_text(BUILD_FAILING_ON_RANK0.format(tests=tests, tmp=str(tmp_path)))
+    result = subprocess.run(
+        [mpirun, "-n", "2", sys.executable, str(script)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=os.environ,
+    )
+    assert result.stdout.count("RAISED") == 2, result.stdout + result.stderr
+    assert not (tmp_path / "out.h5").exists()
+    assert not list(tmp_path.glob(".*-build-*"))

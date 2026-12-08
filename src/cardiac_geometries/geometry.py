@@ -212,13 +212,14 @@ def save_geometry(
     backend = check_io_backend(backend or infer_io_backend(path))
     comm = mesh.comm
 
-    if comm.rank == 0:
-        _remove_path(path)
-        # The JSON files of the stem belong to a format-0 file of the other backend, if any
-        if not _other_backend_files(path):
-            for sidecar in (markers_path, info_path, microstructure_path, additional_data_path):
-                _remove_path(sidecar(path))
-    comm.barrier()
+    # A failure here on rank 0 is raised on every rank, which would otherwise wait for it
+    with utils.on_rank0(comm) as active:
+        if active:
+            _remove_path(path)
+            # The JSON files of the stem belong to a format-0 file of the other backend, if any
+            if not _other_backend_files(path):
+                for sidecar in (markers_path, info_path, microstructure_path, additional_data_path):
+                    _remove_path(sidecar(path))
 
     io4dolfinx.write_mesh(mesh=mesh, filename=path, backend=backend)
     for tags, meshtag_name in (
