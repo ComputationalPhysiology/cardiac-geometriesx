@@ -32,11 +32,11 @@ geox check geometry.h5                                  # check it against the s
 geox export geometry.h5                                 # write VTU files for ParaView
 geox rotate geometry.h5 rotated.h5 --target-normal 1 0 0  # align the base normal with a target
 geox refine geometry.h5 fine.h5 --levels 1 --drop celltype  # refine, carrying the tags and fields
-geox fibres geometry.h5 --ldrb ldrb.toml                # compute LDRB fibres into the file
+geox fibers geometry.h5 --ldrb ldrb.toml                # compute LDRB fibers into the file
 geox build recipe.toml geometry.h5                      # build a file from a recipe
 ```
 
-A recipe is a TOML file that describes how a file is built, from a generator or an existing file through rotate, refine, fibres and cell types; see [Geometry recipes](https://computationalphysiology.github.io/cardiac-geometriesx/docs/recipes.html).
+A recipe is a TOML file that describes how a file is built, from a generator or an existing file through rotate, refine, fibers and cell types; see [Geometry recipes](https://computationalphysiology.github.io/cardiac-geometriesx/docs/recipes.html).
 
 The generators write ParaView files into `OUTDIR/viz/` too (pass `--no-export` to skip it).
 

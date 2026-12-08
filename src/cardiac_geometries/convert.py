@@ -208,7 +208,7 @@ def _is_folder(source: Path) -> bool:
 
 def _refuse_to_delete_the_source(source: Path, out: Path) -> None:
     """Saving `out` replaces a file at `out` and deletes the JSON files of its stem, which a
-    format-0 source keeps its markers and fibres in, so `out` must not be the source's geometry
+    format-0 source keeps its markers and fibers in, so `out` must not be the source's geometry
     file nor share its folder and stem."""
     src_file = find_geometry_file(source) if _is_folder(source) else source
     if src_file is None:

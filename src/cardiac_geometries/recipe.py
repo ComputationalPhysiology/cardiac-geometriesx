@@ -2,8 +2,8 @@
 
 A recipe has exactly one of ``[generator]`` (one of :data:`GENERATORS`, with its options as
 keys) and ``[source]`` (an existing geometry file), and any of the steps ``[rotate]``,
-``[refine]``, ``[fibres]`` and ``[celltype]``. The steps run in the order of
-:data:`STEP_ORDER`, whatever their order in the file, so the fibres and cell types are computed
+``[refine]``, ``[fibers]`` and ``[celltype]``. The steps run in the order of
+:data:`STEP_ORDER`, whatever their order in the file, so the fibers and cell types are computed
 on the refined mesh. Relative paths are read from the recipe's folder.
 
 :func:`build` calls the same file functions as the single commands (:mod:`.steps`), through
@@ -45,15 +45,15 @@ from .geometry import (
 )
 from .metadata import FORMAT, read_metadata, write_metadata
 from .standard import CELLTYPE_SPACES
-from .steps import celltype_file, fibres_file, read_for_update, refine_file, rotate_file
+from .steps import celltype_file, fibers_file, read_for_update, refine_file, rotate_file
 from .utils import on_rank0
 
 logger = logging.getLogger(__name__)
 
 #: The tables of a recipe.
-RECIPE_TABLES: tuple[str, ...] = ("generator", "source", "rotate", "refine", "fibres", "celltype")
+RECIPE_TABLES: tuple[str, ...] = ("generator", "source", "rotate", "refine", "fibers", "celltype")
 #: The order the steps run in, whatever their order in the file.
-STEP_ORDER: tuple[str, ...] = ("rotate", "refine", "fibres", "celltype")
+STEP_ORDER: tuple[str, ...] = ("rotate", "refine", "fibers", "celltype")
 #: The generators a recipe's ``[generator]`` names by its ``type``.
 GENERATORS: dict[str, Callable[..., Geometry]] = {
     "ukb": mesh.ukb,
@@ -67,8 +67,8 @@ GENERATORS: dict[str, Callable[..., Geometry]] = {
     "cylinder_D_shaped": mesh.cylinder_D_shaped,
     "from_volume": mesh.from_volume,
 }
-#: The fibre options of a generator, which a ``[fibres]`` table replaces.
-GENERATOR_FIBRE_KEYS: tuple[str, ...] = (
+#: The fiber options of a generator, which a ``[fibers]`` table replaces.
+GENERATOR_FIBER_KEYS: tuple[str, ...] = (
     "create_fibers",
     "fiber_angle_endo",
     "fiber_angle_epi",
@@ -92,17 +92,17 @@ PATH_KEYS: dict[str, tuple[str, ...]] = {"from_volume": ("volume", "data"), "ukb
 PATH_TABLE_KEYS: dict[str, tuple[str, ...]] = {"from_volume": ("surfaces",)}
 #: The keyword arguments of ``from_volume`` that its ``data`` file gives.
 DATA_FILE_KEYS: tuple[str, ...] = ("cell_tags", "cell_names", "fibers", "fields")
-#: Keys of a generator, beside :data:`GENERATOR_FIBRE_KEYS`, that give its fibres (here read
-#: from its input), which a ``[fibres]`` table replaces too. ``from_volume``'s ``data`` file
-#: may give ``fibers`` as well, which :func:`resolve` refuses beside ``[fibres]``.
-GENERATOR_FIBRE_DATA_KEYS: dict[str, tuple[str, ...]] = {"from_volume": ("fibers",)}
+#: Keys of a generator, beside :data:`GENERATOR_FIBER_KEYS`, that give its fibers (here read
+#: from its input), which a ``[fibers]`` table replaces too. ``from_volume``'s ``data`` file
+#: may give ``fibers`` as well, which :func:`resolve` refuses beside ``[fibers]``.
+GENERATOR_FIBER_DATA_KEYS: dict[str, tuple[str, ...]] = {"from_volume": ("fibers",)}
 
 #: The keys of each table but ``[generator]``.
 TABLE_KEYS: dict[str, tuple[str, ...]] = {
     "source": ("file",),
     "rotate": ("target_normal", "base_marker"),
     "refine": ("levels", "drop"),
-    "fibres": ("method", "space", "angles"),
+    "fibers": ("method", "space", "angles"),
     "celltype": ("endo", "epi", "space"),
 }
 #: The keys each table needs.
@@ -241,7 +241,7 @@ def _check_generator_values(generator: Mapping[str, Any], name: str, where: str)
             raise ValueError(f"{key} in {where} is {_describe(annotation)}, not {value!r}")
 
 
-def _check_generator(generator: Mapping[str, Any], has_fibres: bool) -> None:
+def _check_generator(generator: Mapping[str, Any], has_fibers: bool) -> None:
     if "type" not in generator:
         raise ValueError(f"[generator] needs type, one of {', '.join(GENERATORS)}")
     name = generator["type"]
@@ -258,11 +258,11 @@ def _check_generator(generator: Mapping[str, Any], has_fibres: bool) -> None:
     for key in (*required, *REQUIRED_KEYS.get(name, ())):
         if key not in generator:
             raise ValueError(f"{where} needs {key}")
-    if has_fibres:
-        for key in (*GENERATOR_FIBRE_KEYS, *GENERATOR_FIBRE_DATA_KEYS.get(name, ())):
+    if has_fibers:
+        for key in (*GENERATOR_FIBER_KEYS, *GENERATOR_FIBER_DATA_KEYS.get(name, ())):
             if key in generator and not (key == "create_fibers" and generator[key] is False):
                 raise ValueError(
-                    f"[fibres] replaces the generator's fibre options, so {where} cannot also "
+                    f"[fibers] replaces the generator's fiber options, so {where} cannot also "
                     f"give {key} (only create_fibers = false)"
                 )
     _check_generator_values(generator, name, where)
@@ -315,17 +315,17 @@ def _check_steps(recipe: Mapping[str, Any]) -> None:
         drop = recipe["refine"].get("drop", [])
         if not (isinstance(drop, list) and all(isinstance(name, str) for name in drop)):
             raise ValueError(f"drop in [refine] is a list of field names, not {drop!r}")
-    if "fibres" in recipe:
-        fibres = recipe["fibres"]
-        if fibres.get("method", "ldrb") != "ldrb":
-            raise ValueError(f"method in [fibres] is 'ldrb', not {fibres['method']!r}")
-        check_fiber_space(fibres.get("space", "P_1"), "space in [fibres]")
-        angles = fibres.get("angles", {})
+    if "fibers" in recipe:
+        fibers = recipe["fibers"]
+        if fibers.get("method", "ldrb") != "ldrb":
+            raise ValueError(f"method in [fibers] is 'ldrb', not {fibers['method']!r}")
+        check_fiber_space(fibers.get("space", "P_1"), "space in [fibers]")
+        angles = fibers.get("angles", {})
         if isinstance(angles, Mapping):
             resolve_ldrb_angles(angles)
         elif not isinstance(angles, str):
             raise ValueError(
-                f"angles in [fibres] is the path of an angles file or a table, not {angles!r}"
+                f"angles in [fibers] is the path of an angles file or a table, not {angles!r}"
             )
     if "celltype" in recipe:
         celltype = recipe["celltype"]
@@ -347,7 +347,7 @@ def load_recipe(path: Path) -> dict[str, Any]:
     ValueError
         If the file is not TOML, or the recipe has not exactly one of ``[generator]`` and
         ``[source]``, an unknown table or key (named, with the allowed ones), an unknown
-        generator, a generator fibre option beside ``[fibres]``, or a value of the wrong kind.
+        generator, a generator fiber option beside ``[fibers]``, or a value of the wrong kind.
     """
     path = Path(path)
     try:
@@ -367,7 +367,7 @@ def load_recipe(path: Path) -> dict[str, Any]:
     if ("generator" in recipe) == ("source" in recipe):
         raise ValueError(f"A recipe has exactly one of [generator] and [source] ({path.name})")
     if "generator" in recipe:
-        _check_generator(recipe["generator"], "fibres" in recipe)
+        _check_generator(recipe["generator"], "fibers" in recipe)
     _check_steps(recipe)
     return recipe
 
@@ -435,15 +435,15 @@ def _check_source_format(written: str, file: Path) -> None:
 
 
 def _resolve_generator(
-    generator: Mapping[str, Any], has_fibres: bool, read: Callable[[str], Path]
+    generator: Mapping[str, Any], has_fibers: bool, read: Callable[[str], Path]
 ) -> dict[str, Any]:
     name = generator["type"]
     parameters = inspect.signature(GENERATORS[name]).parameters
     resolved: dict[str, Any] = {"type": name}
     for key in generator_keys(name):
-        if has_fibres and key == "create_fibers":
+        if has_fibers and key == "create_fibers":
             value: Any = False
-        elif has_fibres and key in GENERATOR_FIBRE_KEYS:
+        elif has_fibers and key in GENERATOR_FIBER_KEYS:
             continue
         elif key in generator:
             value = copy.deepcopy(generator[key])
@@ -459,12 +459,12 @@ def _resolve_generator(
     for key in PATH_TABLE_KEYS.get(name, ()):
         for path in resolved.get(key, {}).values():
             read(path)
-    if has_fibres and "data" in files:
+    if has_fibers and "data" in files:
         from .convert import load_volume_data
 
         if "fibers" in load_volume_data(files["data"]):
             raise ValueError(
-                f"[fibres] replaces the generator's fibre options, so the data file "
+                f"[fibers] replaces the generator's fiber options, so the data file "
                 f"{resolved['data']} of [generator] of type {name!r} cannot also give [fibers]"
             )
     return resolved
@@ -488,7 +488,7 @@ def _resolve(path: Path) -> Resolved:
 
     recipe: dict[str, Any] = {}
     if "generator" in raw:
-        recipe["generator"] = _resolve_generator(raw["generator"], "fibres" in raw, read)
+        recipe["generator"] = _resolve_generator(raw["generator"], "fibers" in raw, read)
     source: Path | None = None
     if "source" in raw:
         source = read(raw["source"]["file"], geometry=True)
@@ -503,8 +503,8 @@ def _resolve(path: Path) -> Resolved:
             "levels": raw["refine"]["levels"],
             "drop": list(raw["refine"].get("drop", [])),
         }
-    if "fibres" in raw:
-        angles = raw["fibres"].get("angles")
+    if "fibers" in raw:
+        angles = raw["fibers"].get("angles")
         if isinstance(angles, str):
             read(angles)
             try:
@@ -513,9 +513,9 @@ def _resolve(path: Path) -> Resolved:
                 raise ValueError(f"The angles file {angles}: {e}") from e
         else:
             resolved_angles = resolve_ldrb_angles(angles)
-        recipe["fibres"] = {
-            "method": raw["fibres"].get("method", "ldrb"),
-            "space": raw["fibres"].get("space", "P_1"),
+        recipe["fibers"] = {
+            "method": raw["fibers"].get("method", "ldrb"),
+            "space": raw["fibers"].get("space", "P_1"),
             "angles": resolved_angles,
         }
     if "celltype" in raw:
@@ -538,9 +538,9 @@ def resolve(recipe: Path | str, comm: MPI.Comm = MPI.COMM_WORLD) -> Resolved:
       name (``ghost_mode = "none"``).
     - Paths are recorded as written, and ``inputs`` is keyed by them. A ``[source]`` that is
       a folder is read, and hashed, through the geometry file inside it (:func:`source_file`).
-    - The ``[fibres]`` angles are inlined as fenicsx-ldrb's twelve (from the angles file, the
-      table, or ldrb's defaults). With ``[fibres]``, the generator records
-      ``create_fibers = false`` and none of its other fibre options.
+    - The ``[fibers]`` angles are inlined as fenicsx-ldrb's twelve (from the angles file, the
+      table, or ldrb's defaults). With ``[fibers]``, the generator records
+      ``create_fibers = false`` and none of its other fiber options.
 
     Read on rank 0 and sent to every rank.
 
@@ -670,9 +670,9 @@ def _run_steps(
         elif step == "refine":
             dst = work / f"refine{suffix}"
             refine_file(current, dst, levels=options["levels"], drop=options["drop"], comm=comm)
-        elif step == "fibres":
+        elif step == "fibers":
             dst = copy_of(step)
-            fibres_file(dst, angles=options["angles"], space=options["space"], comm=comm)
+            fibers_file(dst, angles=options["angles"], space=options["space"], comm=comm)
         else:
             dst = copy_of(step)
             celltype_file(

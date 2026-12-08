@@ -601,7 +601,7 @@ def test_ukb_ldrb_refused_with_doste(tmp_path: Path):
 
 
 def test_ukb_ldrb_refused_with_no_create_fibers(tmp_path: Path, monkeypatch):
-    """fiber_angles are the fibres' angles, so an explicit create_fibers=False is refused, before
+    """fiber_angles are the fibers' angles, so an explicit create_fibers=False is refused, before
     ukb-atlas is imported, rather than overridden."""
     import sys
 

@@ -72,14 +72,14 @@ def _constant_vector(mesh: dolfinx.mesh.Mesh, name: str, axis: int) -> dolfinx.f
 def make_cube_geometry(
     comm: MPI.Comm,
     unit: str | None = "mm",
-    fibres: bool = True,
+    fibers: bool = True,
     fields: bool = True,
     mesh: dolfinx.mesh.Mesh | None = None,
 ) -> Geometry:
     """The unit cube cut into 3 x 3 x 3 x 6 = 162 tetrahedra with 64 vertices.
 
-    Every exterior facet is tagged 40 (``EPI``) and every cell 1 (``Wall``). With `fibres`, it
-    holds DG0 fibres ``f0 = e_x``, ``s0 = e_y`` and ``n0 = e_z``. With `fields`, it holds two P1
+    Every exterior facet is tagged 40 (``EPI``) and every cell 1 (``Wall``). With `fibers`, it
+    holds DG0 fibers ``f0 = e_x``, ``s0 = e_y`` and ``n0 = e_z``. With `fields`, it holds two P1
     fields: the categorical ``celltype`` (:func:`celltype_value`), and ``activation_time`` in ms
     (:func:`activation_time_value`). A `mesh` of the unit cube made another way (partitioned
     differently, say) replaces the default one.
@@ -102,7 +102,7 @@ def make_cube_geometry(
         ffun=ffun,
         unit=unit,
     )
-    if fibres:
+    if fibers:
         geometry.f0 = _constant_vector(mesh, "f0", 0)
         geometry.s0 = _constant_vector(mesh, "s0", 1)
         geometry.n0 = _constant_vector(mesh, "n0", 2)
@@ -122,7 +122,7 @@ def make_cube_geometry(
 
 def write_format0(path: Path, geometry: Geometry) -> None:
     """Write `geometry` to `path` as cardiac-geometriesx wrote it before format 1 (main at
-    0.23.2): the mesh, tags, fibres and functions through io4dolfinx, and beside the file
+    0.23.2): the mesh, tags, fibers and functions through io4dolfinx, and beside the file
     ``markers_<stem>.json``, ``microstructure_<stem>.json`` and ``additional_data_<stem>.json``.
     It writes no ``info_<stem>.json`` (the old ``Geometry.save`` dropped ``info``) and no
     attribute.
@@ -134,8 +134,8 @@ def write_format0(path: Path, geometry: Geometry) -> None:
     """
     path = Path(path)
     functions = {name: getattr(geometry, name) for name in ("f0", "s0", "n0")}
-    fibres = {name: u for name, u in functions.items() if u is not None}
-    for name, u in {**fibres, **geometry.additional_data}.items():
+    fibers = {name: u for name, u in functions.items() if u is not None}
+    for name, u in {**fibers, **geometry.additional_data}.items():
         if not isinstance(u, dolfinx.fem.Function):
             raise ValueError(f"write_format0 writes functions only, and {name!r} is not one")
         if tuple(u.ufl_element().reference_value_shape) != (3,):
@@ -159,7 +159,7 @@ def write_format0(path: Path, geometry: Geometry) -> None:
             )
 
     microstructure = {}
-    for name, u in fibres.items():
+    for name, u in fibers.items():
         io4dolfinx.write_function(u=u, filename=path, name=name, backend=backend)
         microstructure[name] = utils.element2array(u.ufl_element())[:4]
 
@@ -251,7 +251,7 @@ def make_shell(path):
     """A tetrahedral shell written as volume.vtu and one .ply per surface (rank 0), with pyvista.
 
     The volume has point data ``height`` and cell data ``tissue`` (1 where the cell midpoint has
-    x < 0, else 2), ``fibre_dir`` (1, 0, 0) and ``sheet_dir`` (0, 1, 0).
+    x < 0, else 2), ``fiber_dir`` (1, 0, 0) and ``sheet_dir`` (0, 1, 0).
     """
     import gmsh
     import pyvista
@@ -278,7 +278,7 @@ def make_shell(path):
     grid.point_data["height"] = points[:, 2]
     middle = points[tets].mean(axis=1)
     grid.cell_data["tissue"] = np.where(middle[:, 0] < 0, 1, 2).astype(np.int32)
-    grid.cell_data["fibre_dir"] = np.tile([1.0, 0.0, 0.0], (len(tets), 1))
+    grid.cell_data["fiber_dir"] = np.tile([1.0, 0.0, 0.0], (len(tets), 1))
     grid.cell_data["sheet_dir"] = np.tile([0.0, 1.0, 0.0], (len(tets), 1))
     grid.save(path / "volume.vtu")
     faces = labelled.boundary_faces(tets)

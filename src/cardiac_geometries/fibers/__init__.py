@@ -144,8 +144,8 @@ def generate_fibers(
         return generate_fibers_ldrb(mesh, cfun=cfun, **kwargs)
 
 
-#: The element families of a fibre space ``family_degree``, by kind: those that fenicsx-ldrb,
-#: which computes the fibres, reads.
+#: The element families of a fiber space ``family_degree``, by kind: those that fenicsx-ldrb,
+#: which computes the fibers, reads.
 FIBER_SPACE_FAMILIES: dict[str, tuple[str, ...]] = {
     "continuous": ("Lagrange", "P", "CG"),
     "discontinuous": ("Discontinuous Lagrange", "DG", "dP"),
@@ -154,7 +154,7 @@ FIBER_SPACE_FAMILIES: dict[str, tuple[str, ...]] = {
 
 
 def check_fiber_space(space: object, name: str = "space") -> None:
-    """Refuse a fibre space that is not of the form ``family_degree``: a family of
+    """Refuse a fiber space that is not of the form ``family_degree``: a family of
     :data:`FIBER_SPACE_FAMILIES` and an integer degree, at least 1 for a continuous family
     (``P_1``, ``DG_0``, ``Quadrature_6``).
 
@@ -185,10 +185,10 @@ def add_ldrb_fibers(
     angles: Mapping[str, Any] | None = None,
     space: str = "P_1",
 ) -> None:
-    """Compute LDRB fibres (:mod:`ldrb`) on `geometry` and store them as ``f0``, ``s0``, ``n0``.
+    """Compute LDRB fibers (:mod:`ldrb`) on `geometry` and store them as ``f0``, ``s0``, ``n0``.
 
     All twelve angles are passed explicitly (:func:`.angles.resolve_ldrb_angles`), and recorded
-    in ``info["fibres"]``. Fibres the geometry already has are replaced, with a warning.
+    in ``info["fibers"]``. Fibers the geometry already has are replaced, with a warning.
     Collective: every rank must call it.
 
     Raises
@@ -209,7 +209,7 @@ def add_ldrb_fibers(
         tags = {}
     if not (tags.get("lv") and tags.get("epi") and tags.get("base")) or geometry.ffun is None:
         raise ValueError(
-            "fibres need an LV endocardium (LV_ENDO, or the old LV, ENDO_LV or ENDO), an "
+            "fibers need an LV endocardium (LV_ENDO, or the old LV, ENDO_LV or ENDO), an "
             "epicardium (EPI) and a base (BASE or a valve plane)"
         )
     _, microstructure = ldrb_fibers(
@@ -222,8 +222,8 @@ def add_ldrb_fibers(
         **kwargs,
     )
     if geometry.f0 is not None or geometry.s0 is not None or geometry.n0 is not None:
-        logger.warning("replacing the fibres the geometry already has")
+        logger.warning("replacing the fibers the geometry already has")
     geometry.f0 = microstructure.f0
     geometry.s0 = microstructure.s0
     geometry.n0 = microstructure.n0
-    geometry.info["fibres"] = {"method": "ldrb", "space": space, "angles": resolved}
+    geometry.info["fibers"] = {"method": "ldrb", "space": space, "angles": resolved}

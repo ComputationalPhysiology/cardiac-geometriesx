@@ -2064,7 +2064,7 @@ def celltype_command(file: Path, endo: float, epi: float, space: str):
         click.echo(f"Wrote celltype to {file}")
 
 
-@click.command(name="fibres", help="Compute LDRB fibres into a geometry file")
+@click.command(name="fibers", help="Compute LDRB fibers into a geometry file")
 @click.argument("file", required=True, type=click.Path(exists=True, dir_okay=True))
 @click.option(
     "--ldrb",
@@ -2077,23 +2077,23 @@ def celltype_command(file: Path, endo: float, epi: float, space: str):
     "--fiber-space",
     default="P_1",
     show_default=True,
-    help="Function space of the fibres, e.g. P_1, DG_0 or Quadrature_2",
+    help="Function space of the fibers, e.g. P_1, DG_0 or Quadrature_2",
 )
-def fibres_command(file: Path, ldrb_file: Path | None, fiber_space: str):
+def fibers_command(file: Path, ldrb_file: Path | None, fiber_space: str):
     from .fibers import check_fiber_space
     from .fibers.angles import load_ldrb_angles
-    from .steps import fibres_file
+    from .steps import fibers_file
 
     comm = MPI.COMM_WORLD
     path = _geometry_file(file)
     try:
         check_fiber_space(fiber_space, "--fiber-space")
         angles = load_ldrb_angles(Path(ldrb_file)) if ldrb_file is not None else None
-        fibres_file(path, angles=angles, space=fiber_space, comm=comm)
+        fibers_file(path, angles=angles, space=fiber_space, comm=comm)
     except (ValueError, RuntimeError) as e:
         raise click.ClickException(str(e)) from e
     if comm.rank == 0:
-        click.echo(f"Wrote fibres to {file}")
+        click.echo(f"Wrote fibers to {file}")
 
 
 @click.command(name="refine", help="Refine a geometry file, carrying its tags and fields")
@@ -2108,7 +2108,7 @@ def fibres_command(file: Path, ldrb_file: Path | None, fiber_space: str):
 )
 def refine_command(src: Path, dst: Path, levels: int, drop: tuple[str, ...]):
     """Refine SRC and write it to the file DST. The cell and facet tags, and P1 and DG0
-    fields, are carried; the fibres are not (run `geox fibres` on DST)."""
+    fields, are carried; the fibers are not (run `geox fibers` on DST)."""
     from .steps import refine_file
 
     comm = MPI.COMM_WORLD
@@ -2126,7 +2126,7 @@ def refine_command(src: Path, dst: Path, levels: int, drop: tuple[str, ...]):
 @click.argument("out", required=True, type=click.Path())
 def build_command(recipe: Path, out: Path):
     """Build the geometry file OUT (its suffix, .h5 or .bp, picks the backend) from the TOML
-    recipe RECIPE: a [generator] or a [source], then any of [rotate], [refine], [fibres] and
+    recipe RECIPE: a [generator] or a [source], then any of [rotate], [refine], [fibers] and
     [celltype], run in that order. Relative paths in the recipe are read from its folder."""
     from .recipe import build
 
@@ -2144,7 +2144,7 @@ app.add_command(check_command)
 app.add_command(celltype_command)
 app.add_command(convert_command)
 app.add_command(export_command)
-app.add_command(fibres_command)
+app.add_command(fibers_command)
 app.add_command(inspect_command)
 app.add_command(lv_ellipsoid)
 app.add_command(lv_ellipsoid_2D)

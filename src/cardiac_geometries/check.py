@@ -14,7 +14,9 @@ from . import standard
 from .geometry import Geometry
 from .metadata import FORMAT, UNITS
 
-FIBRE_TOL = 1e-6
+FIBER_TOL = 1e-6
+#: The name of :data:`FIBER_TOL` in 0.24, kept for code that imports it.
+FIBRE_TOL = FIBER_TOL
 VALUE_TOL = 1e-8
 
 
@@ -193,20 +195,20 @@ def check(geometry: Geometry) -> list[Problem]:
             add("C6", "error", "LV_ENDO without BASE or a valve plane")
 
     # C7
-    fibres = {n: getattr(geometry, n) for n in standard.FIBER_NAMES}
-    fibres = {n: u for n, u in fibres.items() if u is not None}
+    fibers = {n: getattr(geometry, n) for n in standard.FIBER_NAMES}
+    fibers = {n: u for n, u in fibers.items() if u is not None}
     if (geometry.f0 is None) != (geometry.s0 is None):
         add("C7", "error", "only one of f0 and s0 is present")
-    arrays = {n: _owned(u) for n, u in fibres.items()}
+    arrays = {n: _owned(u) for n, u in fibers.items()}
     for n, a in arrays.items():
         dev = max_norm_error(comm, a)
-        if dev > FIBRE_TOL:
-            add("C7", "error", f"|{n}| - 1 is {dev:.3g} at most, above {FIBRE_TOL:g}")
+        if dev > FIBER_TOL:
+            add("C7", "error", f"|{n}| - 1 is {dev:.3g} at most, above {FIBER_TOL:g}")
     for (n1, a1), (n2, a2) in combinations(arrays.items(), 2):
         if a1.shape == a2.shape:
             dot = max_dot(comm, a1, a2)
-            if dot > FIBRE_TOL:
-                add("C7", "error", f"|{n1}·{n2}| is {dot:.3g} at most, above {FIBRE_TOL:g}")
+            if dot > FIBER_TOL:
+                add("C7", "error", f"|{n1}·{n2}| is {dot:.3g} at most, above {FIBER_TOL:g}")
 
     # C8
     for name, data in geometry.additional_data.items():

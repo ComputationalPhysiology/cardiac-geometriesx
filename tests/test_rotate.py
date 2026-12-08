@@ -15,7 +15,7 @@ from cardiac_geometries import mesh as cgmesh
 from cardiac_geometries import utils
 from cardiac_geometries.cli import app
 from cardiac_geometries.geometry import Geometry
-from cardiac_geometries.steps import fibres_file
+from cardiac_geometries.steps import fibers_file
 
 comm = MPI.COMM_WORLD
 ELECTRODE = [1.0, 2.0, 3.0]
@@ -50,7 +50,7 @@ def src(biv, tmp_path):
         path.parent.mkdir()
     comm.barrier()
     Geometry(mesh=biv.mesh, markers=biv.markers, cfun=biv.cfun, ffun=biv.ffun, unit="cm").save(path)
-    fibres_file(path, space="P_1", comm=comm)
+    fibers_file(path, space="P_1", comm=comm)
     geo = Geometry.from_file(comm, path)
     geo.electrodes = {"A": ELECTRODE}
     geo.save_replacing(path)

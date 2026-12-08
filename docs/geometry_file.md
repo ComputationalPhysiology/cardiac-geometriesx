@@ -1,7 +1,7 @@
 # The geometry file
 
 cardiac-geometriesx saves a geometry as **one file**. The file holds the mesh, the tags, the
-fibres and the fields, and it describes itself: the unit, the names of the tags and what each
+fibers and the fields, and it describes itself: the unit, the names of the tags and what each
 field means are stored inside it. A simulator, or a colleague, needs nothing else. This page is
 the standard of that file, called **format 1**, and the commands that make, check and convert it.
 
@@ -16,7 +16,7 @@ The file is an [io4dolfinx](https://github.com/scientificcomputing/io4dolfinx) f
 
 - the mesh;
 - the tags, as `Cell tags`, `Facet tags`, `Edge tags` and `Vertex tags`;
-- the fibres `f0`, `s0` and `n0`;
+- the fibers `f0`, `s0` and `n0`;
 - each field, under its own name;
 - one attribute group, `cardiac_geometries`, with one attribute, `metadata`: a JSON document,
   stored as its UTF-8 bytes in a `uint8` array, because that is the form both backends store.
@@ -56,7 +56,7 @@ schematically, the file stores the arrays of `cardiac_geometries.utils.element2a
 | `format` | The version of this standard. A reader refuses a file of a higher format with `FormatError`, naming the version of cardiac-geometriesx that is needed |
 | `unit` | The unit of the coordinates: `"m"`, `"cm"` or `"mm"`. It sits at the top level, not in `info`, because readers need it |
 | `markers` | Each tag name as `[tag, dimension]`: dimension `tdim - 1` for facets, `tdim` for cells (2 and 3 for a 3D mesh) |
-| `microstructure` | The element of each fibre field |
+| `microstructure` | The element of each fiber field |
 | `additional_data` | Each other field or tag set: its type (`Function` or `MeshTags`) and element, and what the field is (`unit`, `values`, `description`, `recipe`) |
 | `electrodes` | Optional. Electrode positions, each name as `[x, y, z]` in the file's unit. Written only when there are electrodes, and the format stays 1 |
 | `info` | How the geometry was made. `cardiac_geometry_version` is the version that wrote the file |
@@ -119,7 +119,7 @@ Every cell tag has a name.
   `RV_WALL`, an AHA segment. The one exception is `Bath`, the fluid of the deprecated
   `slab_in_bath`, which keeps its name.
 
-### Fibres
+### Fibers
 
 `f0` and `s0` are required for mechanics, and `n0` is optional (it is `f0 × s0` when absent). They
 are unit length and orthogonal at their own dofs, to 1e-6. A simulator should check them again at
@@ -144,8 +144,8 @@ These names are reserved:
 Each command wraps a Python function: `check`, `convert`, `export`, `summarize` (for `inspect`,
 so as not to shadow the standard library's module), `compute_celltype`/`add_celltype` (for
 `celltype`) and `build`, in `cardiac_geometries.check`, `.convert`, `.export`, `.summary`,
-`.celltype` and `.recipe`. The step commands `rotate`, `refine`, `fibres` and `celltype` wrap the
-file functions `rotate_file`, `refine_file`, `fibres_file` and `celltype_file` in
+`.celltype` and `.recipe`. The step commands `rotate`, `refine`, `fibers` and `celltype` wrap the
+file functions `rotate_file`, `refine_file`, `fibers_file` and `celltype_file` in
 `cardiac_geometries.steps`, which `build` calls too.
 
 | Command | What it does |
@@ -153,9 +153,9 @@ file functions `rotate_file`, `refine_file`, `fibres_file` and `celltype_file` i
 | `geox <generator> OUTDIR ...` (`lv-ellipsoid`, `biv-ellipsoid`, `slab`, `ukb`, ...) | Writes `OUTDIR/geometry.h5` in format 1, with the unit. Then it exports into `OUTDIR/viz/`, unless `--no-export` is given. Without pyvista, or on more than one rank, it warns instead |
 | `geox rotate IN OUT --target-normal X Y Z` | Rotates the geometry in `IN` (a geometry file, or an old folder) so that its base normal is the target, and writes the file `OUT` (its suffix picks the backend). The base normal points into the heart, from the base's centroid towards the mesh's, so the result is the same on any number of ranks. Electrodes are rotated with it |
 | `geox refine IN OUT --levels N [--drop NAME]...` | Refines the geometry `N` times, carrying its tags and fields ([rules](geometry-recipes-refine)) |
-| `geox fibres FILE [--ldrb ANGLES.toml] [--fiber-space SPACE]` | Computes LDRB fibres into the file |
+| `geox fibers FILE [--ldrb ANGLES.toml] [--fiber-space SPACE]` | Computes LDRB fibers into the file |
 | `geox build RECIPE OUT` | Builds a file from a [recipe](recipes.md) |
-| `geox from-volume OUTDIR VOLUME ...` | A geometry from a tetrahedral volume, with cell regions, fibres and fields read from it ([below](geometry-file-from-volume)) |
+| `geox from-volume OUTDIR VOLUME ...` | A geometry from a tetrahedral volume, with cell regions, fibers and fields read from it ([below](geometry-file-from-volume)) |
 | `geox convert SOURCE OUT.h5 --mapping MAPPING.toml` | An existing geometry, a file of any format or an old folder, into one format-1 file |
 | `geox celltype FILE [--endo 0.3] [--epi 0.3] [--space P_1]` | Computes `celltype` and writes it into the file |
 | `geox inspect FILE [--json]` | Prints what the file holds, then the result of `check` |
@@ -169,7 +169,7 @@ the file's markers and info to read without opening the file (`ukb --reuse-mesh`
 `info.json` to tell whether an earlier mesh fits). The geometry file does not need them, and
 `from_file` does not read them.
 
-**MPI.** Reading, writing, `inspect`, `check`, `celltype`, `rotate`, `refine`, `fibres` and
+**MPI.** Reading, writing, `inspect`, `check`, `celltype`, `rotate`, `refine`, `fibers` and
 `build`, and the `steps` functions they wrap, run under MPI, so a simulator can call `check` when
 it loads a geometry, and build a geometry on the ranks it runs on. `export` and `convert` are
 one-off preparation and raise `RuntimeError` on more than one rank. A generator that fails on
@@ -179,7 +179,7 @@ others waiting.
 ### inspect
 
 For a ventricle after conversion (an example, with numbers measured on physcardems'
-`rodero_05_dolfinx_v2`; the fibres' line and the version are illustrative):
+`rodero_05_dolfinx_v2`; the fibers' line and the version are illustrative):
 
 ```
 rodero_05.h5  format 1  unit m  written by cardiac-geometriesx 0.24.0  backend h5py
@@ -189,7 +189,7 @@ facets   BASE 10: 1422   RV_ENDO 20: 1950   LV_ENDO 30: 1692   EPI 40: 2216
          7280 exterior facets, all tagged once
 cells    LV_WALL 1: 13775   RV_WALL 2: 9252   MITRAL_VALVE 7: 534   TRICUSPID_VALVE 8: 532
          AORTIC_VALVE 9: 369   PULMONARY_VALVE 10: 349
-fibres   f0, s0, n0 on DG0: |f| - 1 at most 2e-16, |f0·s0| at most 3e-16
+fibers   f0, s0, n0 on DG0: |f| - 1 at most 2e-16, |f0·s0| at most 3e-16
 fields   celltype (P1)          endo 2171, epi 2096, mid 1676
          activation_time (P1)   130.0 to 181.7 ms
 info     mesh_type converted, source rodero_05_dolfinx_v2, mapping rodero_05.toml
@@ -211,12 +211,12 @@ Errors make the file non-conforming; warnings do not. `check` prints the errors 
 | C4 | error | A reserved name used with the wrong dimension (e.g. `LV_ENDO` as a cell marker) |
 | C5 | warning | An old facet set (`LV`/`RV`, `ENDO_LV`/`ENDO_RV`, `ENDO`, ...), naming the standard name |
 | C6 | error | `RV_ENDO` without `LV_ENDO`, or `LV_ENDO` without `EPI` and either `BASE` or a valve plane |
-| C7 | error | Only one of `f0` and `s0`; or `|f| - 1` or the dot product of two fibre fields above 1e-6 at the dofs |
+| C7 | error | Only one of `f0` and `s0`; or `|f| - 1` or the dot product of two fiber fields above 1e-6 at the dofs |
 | C8 | error | A field with no `unit`, `values` or `description`; a categorical value outside its legend; a reserved field of the wrong kind |
 | C9 | warning | A marker name whose tag no entity has |
 | C10 | warning | Exterior facets without a tag (the count) |
 
-A geometry with no tags, fibres or fields, only a mesh and a unit, passes `check`.
+A geometry with no tags, fibers or fields, only a mesh and a unit, passes `check`.
 
 (geometry-file-export)=
 ### export
@@ -227,7 +227,7 @@ A geometry with no tags, fibres or fields, only a mesh and a unit, passes `check
 - `volume.vtu`: the mesh, with the cell tags and the DG0 fields as cell data and the P1 fields as
   point data;
 - `facets.vtu`: the tagged facets, with their tags as cell data;
-- one `<name>.vtu` for each field or fibre on any other Lagrange or DG space (P2, DG1, ...), on
+- one `<name>.vtu` for each field or fiber on any other Lagrange or DG space (P2, DG1, ...), on
   that space's own grid, so nothing is interpolated;
 - one `<name>_points.vtu` for each quadrature field: a point cloud at the quadrature points, for
   ParaView's glyphs;
@@ -320,7 +320,7 @@ unit = "cm"
 
 ### Recipes
 
-`geox build RECIPE OUT` builds a file from a TOML recipe, and `geox refine` and `geox fibres` are
+`geox build RECIPE OUT` builds a file from a TOML recipe, and `geox refine` and `geox fibers` are
 two of its steps. See [Geometry recipes](recipes.md).
 
 (geometry-file-from-volume)=
@@ -349,7 +349,7 @@ cell_tags = "tissue"
 2 = "RV_WALL"
 
 [fibers]
-f0 = "fibre_dir"
+f0 = "fiber_dir"
 s0 = "sheet_dir"
 
 [fields.height]

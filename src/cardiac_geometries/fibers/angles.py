@@ -1,4 +1,4 @@
-"""The twelve fibre angles of fenicsx-ldrb, and the TOML file that holds them."""
+"""The twelve fiber angles of fenicsx-ldrb, and the TOML file that holds them."""
 
 import math
 import tomllib
@@ -37,7 +37,7 @@ def resolve_ldrb_angles(angles: Mapping[str, Any] | None) -> dict[str, float]:
     unknown = sorted(set(angles) - set(LDRB_ANGLE_KEYS))
     if unknown:
         raise ValueError(
-            f"unknown fibre angle {unknown[0]!r}; the angles are {', '.join(LDRB_ANGLE_KEYS)}"
+            f"unknown fiber angle {unknown[0]!r}; the angles are {', '.join(LDRB_ANGLE_KEYS)}"
         )
     for key, value in angles.items():
         if (

@@ -189,8 +189,8 @@ def save_geometry(
 ) -> None:
     """Save a geometry to `path` as one io4dolfinx file of format 1.
 
-    The file holds the mesh, the tags, the fibres, `additional_data` and, written last, the
-    metadata (:mod:`cardiac_geometries.metadata`): `markers`, the fibres' elements, the type and
+    The file holds the mesh, the tags, the fibers, `additional_data` and, written last, the
+    metadata (:mod:`cardiac_geometries.metadata`): `markers`, the fibers' elements, the type and
     element of each entry of `additional_data` with its `additional_data_info`, `info`, `unit`
     and the format, and `electrodes` (name to ``[x, y, z]`` in `unit`) when there are any.
     Nothing is written beside the file. The metadata's copy of `info` records
@@ -681,7 +681,7 @@ class Geometry:
             except KeyError:
                 if file_format >= 1:
                     raise KeyError(
-                        f"{path} lists the fibre {name!r} in its metadata, but holds no "
+                        f"{path} lists the fiber {name!r} in its metadata, but holds no "
                         "such function: the file is corrupt"
                     ) from None
                 continue
@@ -844,7 +844,7 @@ class Geometry:
         heart**, from the base's centroid towards the mesh's
         (:func:`~cardiac_geometries.utils.compute_base_data`). So after rotating to ``(1, 0,
         0)`` the heart lies on the +x side of its base, on any number of ranks. The mesh is
-        moved in place, and the fibres and electrodes are rotated with it; the rotation matrix
+        moved in place, and the fibers and electrodes are rotated with it; the rotation matrix
         is recorded as ``info["rotation_matrix"]``. Collective: every rank must call it.
 
         Parameters

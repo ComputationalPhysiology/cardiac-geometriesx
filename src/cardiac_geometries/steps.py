@@ -51,14 +51,14 @@ def read_for_update(path: Path, comm: MPI.Comm) -> Geometry:
     return geo
 
 
-def fibres_file(
+def fibers_file(
     path: Path,
     *,
     angles: Mapping[str, Any] | None = None,
     space: str = "P_1",
     comm: MPI.Comm = MPI.COMM_WORLD,
 ) -> None:
-    """Compute LDRB fibres into the geometry file `path`, in place."""
+    """Compute LDRB fibers into the geometry file `path`, in place."""
     from .fibers import add_ldrb_fibers
 
     geo = _forget_the_recipe(read_for_update(path, comm))

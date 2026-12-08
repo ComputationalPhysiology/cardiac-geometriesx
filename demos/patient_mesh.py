@@ -101,7 +101,7 @@ print(geo.markers)
 # 2 = "RV_WALL"
 #
 # [fibers]
-# f0 = "fibre_dir"
+# f0 = "fiber_dir"
 # s0 = "sheet_dir"
 #
 # [fields.height]

@@ -27,7 +27,7 @@ def save_microstructure(
     checkpoint: bool = True,
     backend: str | None = None,
 ) -> None:
-    """Save the fibres `functions` (``f0``, ``s0`` and ``n0``, in that order).
+    """Save the fibers `functions` (``f0``, ``s0`` and ``n0``, in that order).
 
     With `viz`, they are written for visualisation beside `path`. With `checkpoint`, they are
     written into the io4dolfinx file `path`, and their elements are recorded: in the file's
@@ -83,7 +83,7 @@ def save_microstructure(
         for name, u in named.items():
             io4dolfinx.write_function(u=u, filename=path, name=name, backend=backend)
         if document is not None:
-            # A format-1 file: from_file reads the fibres from its metadata, never a sidecar
+            # A format-1 file: from_file reads the fibers from its metadata, never a sidecar
             document["microstructure"].update(elements)
             write_metadata(path, comm, document, backend)
         elif comm.rank == 0:

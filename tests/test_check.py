@@ -273,7 +273,7 @@ def test_generators_pass_check(name, tmp_path: Path):
 def test_cli_check_accepts_an_adios2_directory(tmp_path: Path):
     tmp_path = comm.bcast(tmp_path, root=0)
     path = tmp_path / "cube.bp"
-    make_cube_geometry(comm, fibres=False, fields=False).save(path)
+    make_cube_geometry(comm, fibers=False, fields=False).save(path)
     assert path.is_dir()
     r = CliRunner().invoke(app, ["check", str(path)])
     assert r.exit_code == 0, r.output

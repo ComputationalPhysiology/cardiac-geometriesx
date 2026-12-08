@@ -20,7 +20,7 @@ from cardiac_geometries.cli import app
 from cardiac_geometries.fibers.angles import LDRB_ANGLE_KEYS, resolve_ldrb_angles
 from cardiac_geometries.geometry import Geometry
 from cardiac_geometries.recipe import (
-    GENERATOR_FIBRE_KEYS,
+    GENERATOR_FIBER_KEYS,
     GENERATORS,
     RECIPE_TABLES,
     STEP_ORDER,
@@ -68,7 +68,7 @@ char_length = 0.5
 [rotate]
 target_normal = [1, 0, 0]
 
-[fibres]
+[fibers]
 space = "Quadrature_2"
 angles = "ldrb.toml"
 """
@@ -76,10 +76,10 @@ angles = "ldrb.toml"
 EP_TABLES = {
     "source": '[source]\nfile = "biv.h5"\n',
     "refine": "[refine]\nlevels = 1\n",
-    "fibres": '[fibres]\nspace = "DG_0"\nangles = "ldrb.toml"\n',
+    "fibers": '[fibers]\nspace = "DG_0"\nangles = "ldrb.toml"\n',
     "celltype": "[celltype]\nendo = 0.3\nepi = 0.3\n",
 }
-EP = "\n".join(EP_TABLES[t] for t in ("source", "refine", "fibres", "celltype"))
+EP = "\n".join(EP_TABLES[t] for t in ("source", "refine", "fibers", "celltype"))
 
 #: The keys `build` sets, which a recipe does not hold.
 BUILD_SETS = ("outdir", "comm", "io_backend", "verbose", "reuse_mesh")
@@ -127,14 +127,14 @@ def test_build_equals_the_commands_by_hand(built, tmp_path):
     rotated = hand / "rotated.h5"
     r = _run("rotate", hand / "gen" / "geometry.h5", rotated, "--target-normal", 1, 0, 0)
     assert r.exit_code == 0, r.output
-    r = _run("fibres", rotated, "--ldrb", built / "ldrb.toml", "--fiber-space", "Quadrature_2")
+    r = _run("fibers", rotated, "--ldrb", built / "ldrb.toml", "--fiber-space", "Quadrature_2")
     assert r.exit_code == 0, r.output
     assert_same_geometry_files(built / "biv.h5", rotated)
 
     ep = hand / "ep.h5"
     r = _run("refine", built / "biv.h5", ep, "--levels", 1)
     assert r.exit_code == 0, r.output
-    r = _run("fibres", ep, "--ldrb", built / "ldrb.toml", "--fiber-space", "DG_0")
+    r = _run("fibers", ep, "--ldrb", built / "ldrb.toml", "--fiber-space", "DG_0")
     assert r.exit_code == 0, r.output
     r = _run("celltype", ep, "--endo", 0.3, "--epi", 0.3)
     assert r.exit_code == 0, r.output
@@ -180,13 +180,13 @@ def test_assert_same_geometry_files_sees_a_difference(built, tmp_path):
 
 
 def test_the_step_order_is_fixed(built, tmp_path):
-    reversed_ep = "\n".join(EP_TABLES[t] for t in ("celltype", "fibres", "refine", "source"))
+    reversed_ep = "\n".join(EP_TABLES[t] for t in ("celltype", "fibers", "refine", "source"))
     recipe = _write(built / "geometry_ep_reversed.toml", reversed_ep)
     out = comm.bcast(tmp_path, root=0) / "ep_reversed.h5"
     build(recipe, out, comm=comm)
     assert_same_geometry_files(built / "biv_ep.h5", out)
     assert resolve(recipe).recipe == resolve(built / "geometry_ep.toml").recipe
-    assert list(resolve(recipe).recipe) == ["source", "refine", "fibres", "celltype"]
+    assert list(resolve(recipe).recipe) == ["source", "refine", "fibers", "celltype"]
 
 
 def _nulls(value, where=""):
@@ -213,8 +213,8 @@ def test_recipe_records_itself(built):
         assert not _nulls(resolved.recipe)
 
     recipe = resolve(built / "geometry.toml").recipe
-    assert list(recipe) == ["generator", "rotate", "fibres"]
-    assert recipe["fibres"] == {
+    assert list(recipe) == ["generator", "rotate", "fibers"]
+    assert recipe["fibers"] == {
         "method": "ldrb",
         "space": "Quadrature_2",
         "angles": resolve_ldrb_angles(
@@ -230,20 +230,20 @@ def test_recipe_records_itself(built):
             }
         ),
     }
-    assert list(recipe["fibres"]["angles"]) == list(LDRB_ANGLE_KEYS)
-    assert recipe["fibres"]["angles"]["beta_endo_rv"] == 0.0
+    assert list(recipe["fibers"]["angles"]) == list(LDRB_ANGLE_KEYS)
+    assert recipe["fibers"]["angles"]["beta_endo_rv"] == 0.0
     assert recipe["rotate"] == {"target_normal": [1.0, 0.0, 0.0], "base_marker": "BASE"}
 
     generator = recipe["generator"]
     assert generator["type"] == "biv_ellipsoid"
     assert generator["char_length"] == 0.5
     assert generator["create_fibers"] is False
-    # [fibres] replaces the generator's own fibre options, so they are not recorded, and the
+    # [fibers] replaces the generator's own fiber options, so they are not recorded, and the
     # recipe the file records loads again
-    assert not set(generator) & set(GENERATOR_FIBRE_KEYS[1:])
+    assert not set(generator) & set(GENERATOR_FIBER_KEYS[1:])
     parameters = inspect.signature(cgmesh.biv_ellipsoid).parameters
     for key, p in parameters.items():
-        if key in BUILD_SETS or key in GENERATOR_FIBRE_KEYS or p.default is None:
+        if key in BUILD_SETS or key in GENERATOR_FIBER_KEYS or p.default is None:
             continue
         default = p.default.name if isinstance(p.default, enum.Enum) else p.default
         if key != "char_length":
@@ -252,14 +252,14 @@ def test_recipe_records_itself(built):
     assert set(generator) == {"type"} | {
         k
         for k, p in parameters.items()
-        if k not in BUILD_SETS and k not in GENERATOR_FIBRE_KEYS[1:] and p.default is not None
+        if k not in BUILD_SETS and k not in GENERATOR_FIBER_KEYS[1:] and p.default is not None
     }
 
     ep = resolve(built / "geometry_ep.toml").recipe
     assert ep == {
         "source": {"file": "biv.h5"},
         "refine": {"levels": 1, "drop": []},
-        "fibres": {"method": "ldrb", "space": "DG_0", "angles": recipe["fibres"]["angles"]},
+        "fibers": {"method": "ldrb", "space": "DG_0", "angles": recipe["fibers"]["angles"]},
         "celltype": {"endo": 0.3, "epi": 0.3, "space": "P_1"},
     }
 
@@ -315,7 +315,7 @@ def test_a_failed_build_leaves_nothing(built, tmp_path):
     Geometry(mesh=geo.mesh, markers=markers, cfun=geo.cfun, ffun=geo.ffun, unit="cm").save(
         folder / "nobase.h5"
     )
-    recipe = _write(folder / "recipe.toml", '[source]\nfile = "nobase.h5"\n\n[fibres]\n')
+    recipe = _write(folder / "recipe.toml", '[source]\nfile = "nobase.h5"\n\n[fibers]\n')
     out = folder / "out.h5"
     with pytest.raises(ValueError, match="base"):
         build(recipe, out, comm=comm)
@@ -338,7 +338,7 @@ REFUSALS = {
     "neither": ("[refine]\nlevels = 1\n", r"exactly one of \[generator\] and \[source\]"),
     "unknown table": (
         SOURCE + "[rotation]\n",
-        r"'rotation'.*generator, source, rotate, refine, fibres, celltype",
+        r"'rotation'.*generator, source, rotate, refine, fibers, celltype",
     ),
     "a table that is not one": ("refine = 1\n" + SOURCE, r"\[refine\] must be a table"),
     "unknown step key": (
@@ -386,22 +386,22 @@ REFUSALS = {
     "levels a boolean": (SOURCE + "[refine]\nlevels = true\n", "levels"),
     "drop a string": (SOURCE + '[refine]\nlevels = 1\ndrop = "celltype"\n', "drop"),
     "drop of numbers": (SOURCE + "[refine]\nlevels = 1\ndrop = [1]\n", "drop"),
-    "fibres method": (SOURCE + '[fibres]\nmethod = "doste"\n', "method"),
-    "fibres space": (SOURCE + "[fibres]\nspace = 1\n", "space"),
-    "fibres space without a degree": (SOURCE + '[fibres]\nspace = "P1"\n', "space.*'P1'"),
-    "fibres space without an underscore": (
-        SOURCE + '[fibres]\nspace = "Quadrature6"\n',
+    "fibers method": (SOURCE + '[fibers]\nmethod = "doste"\n', "method"),
+    "fibers space": (SOURCE + "[fibers]\nspace = 1\n", "space"),
+    "fibers space without a degree": (SOURCE + '[fibers]\nspace = "P1"\n', "space.*'P1'"),
+    "fibers space without an underscore": (
+        SOURCE + '[fibers]\nspace = "Quadrature6"\n',
         "space.*'Quadrature6'",
     ),
-    "fibres space of an unknown family": (SOURCE + '[fibres]\nspace = "R_1"\n', "space.*'R_1'"),
-    "fibres space of a degree that is not one": (
-        SOURCE + '[fibres]\nspace = "P_one"\n',
+    "fibers space of an unknown family": (SOURCE + '[fibers]\nspace = "R_1"\n', "space.*'R_1'"),
+    "fibers space of a degree that is not one": (
+        SOURCE + '[fibers]\nspace = "P_one"\n',
         "space.*'P_one'",
     ),
-    "fibres space continuous of degree 0": (SOURCE + '[fibres]\nspace = "P_0"\n', "space.*'P_0'"),
-    "fibres angles a number": (SOURCE + "[fibres]\nangles = 1\n", "angles"),
-    "fibres angles an unknown key": (
-        SOURCE + "[fibres.angles]\nalpha_endo_lvx = 1.0\n",
+    "fibers space continuous of degree 0": (SOURCE + '[fibers]\nspace = "P_0"\n', "space.*'P_0'"),
+    "fibers angles a number": (SOURCE + "[fibers]\nangles = 1\n", "angles"),
+    "fibers angles an unknown key": (
+        SOURCE + "[fibers.angles]\nalpha_endo_lvx = 1.0\n",
         "alpha_endo_lvx",
     ),
     "celltype space": (SOURCE + '[celltype]\nspace = "P_2"\n', "space"),
@@ -428,14 +428,14 @@ REFUSALS = {
         "fibers",
     ),
 }
-REFUSALS["[fibres] with from_volume's fibers"] = (
-    '[generator]\ntype = "from_volume"\nvolume = "v.vtu"\n[generator.fibers]\nf0 = "fibre_dir"\n'
-    '[generator.surfaces]\nEPI = "a.ply"\n[fibres]\n',
-    r"\[fibres\].*fibers",
+REFUSALS["[fibers] with from_volume's fibers"] = (
+    '[generator]\ntype = "from_volume"\nvolume = "v.vtu"\n[generator.fibers]\nf0 = "fiber_dir"\n'
+    '[generator.surfaces]\nEPI = "a.ply"\n[fibers]\n',
+    r"\[fibers\].*fibers",
 )
-for _key in GENERATOR_FIBRE_KEYS:
+for _key in GENERATOR_FIBER_KEYS:
     _value = {"create_fibers": "true", "fiber_angles": "{}"}.get(_key, "1")
-    REFUSALS[f"[fibres] with {_key}"] = (UKB + f"{_key} = {_value}\n[fibres]\n", _key)
+    REFUSALS[f"[fibers] with {_key}"] = (UKB + f"{_key} = {_value}\n[fibers]\n", _key)
 
 
 @pytest.mark.parametrize("text, match", REFUSALS.values(), ids=REFUSALS.keys())
@@ -495,9 +495,9 @@ def test_a_value_of_the_wrong_kind_fails_before_any_work(tmp_path):
 
 
 def test_the_names(tmp_path):
-    assert RECIPE_TABLES == ("generator", "source", "rotate", "refine", "fibres", "celltype")
-    assert STEP_ORDER == ("rotate", "refine", "fibres", "celltype")
-    assert GENERATOR_FIBRE_KEYS == (
+    assert RECIPE_TABLES == ("generator", "source", "rotate", "refine", "fibers", "celltype")
+    assert STEP_ORDER == ("rotate", "refine", "fibers", "celltype")
+    assert GENERATOR_FIBER_KEYS == (
         "create_fibers",
         "fiber_angle_endo",
         "fiber_angle_epi",
@@ -526,7 +526,7 @@ def test_the_names(tmp_path):
 
 def test_resolve_names_a_missing_input(tmp_path):
     folder = comm.bcast(tmp_path, root=0)
-    recipe = _write(folder / "recipe.toml", SOURCE + '[fibres]\nangles = "angles/ldrb.toml"\n')
+    recipe = _write(folder / "recipe.toml", SOURCE + '[fibers]\nangles = "angles/ldrb.toml"\n')
     with pytest.raises(FileNotFoundError, match="biv.h5"):
         resolve(recipe)
     _write(folder / "biv.h5", "not a geometry")
@@ -603,22 +603,22 @@ def test_a_step_on_a_built_file_makes_it_out_of_date(built, tmp_path):
     r = _run("refine", biv, fine, "--levels", 1)
     assert r.exit_code == 0, r.output
     assert not up_to_date(recipe, fine, comm=comm)
-    # the fibres are dropped, so what the file said of them goes too
-    assert not {"recipe", "inputs", "fibres"} & set(Geometry.from_file(comm, fine).info)
+    # the fibers are dropped, so what the file said of them goes too
+    assert not {"recipe", "inputs", "fibers"} & set(Geometry.from_file(comm, fine).info)
     r = _run("inspect", fine, "--recipe")
     assert r.exit_code != 0 and "no recipe" in r.output
 
-    r = _run("fibres", biv, "--ldrb", folder / "other.toml")
+    r = _run("fibers", biv, "--ldrb", folder / "other.toml")
     assert r.exit_code == 0, r.output
     assert not up_to_date(recipe, biv, comm=comm)
     info = Geometry.from_file(comm, biv).info
     assert "recipe" not in info and "inputs" not in info
-    assert info["fibres"]["angles"]["alpha_endo_lv"] == 10.0
+    assert info["fibers"]["angles"]["alpha_endo_lv"] == 10.0
 
 
 @pytest.mark.parametrize("step", STEP_ORDER)
 def test_each_step_leaves_the_recorded_recipe_out(built, tmp_path, step):
-    from cardiac_geometries.steps import celltype_file, fibres_file, refine_file, rotate_file
+    from cardiac_geometries.steps import celltype_file, fibers_file, refine_file, rotate_file
 
     folder = comm.bcast(tmp_path, root=0)
     _copy_built(built, folder, "biv.h5")
@@ -627,8 +627,8 @@ def test_each_step_leaves_the_recorded_recipe_out(built, tmp_path, step):
         rotate_file(path, out, target_normal=[0.0, 0.0, 1.0], comm=comm)
     elif step == "refine":
         refine_file(path, out, levels=1, comm=comm)
-    elif step == "fibres":
-        fibres_file(path, space="P_1", comm=comm)
+    elif step == "fibers":
+        fibers_file(path, space="P_1", comm=comm)
         out = path
     else:
         celltype_file(path, comm=comm)
@@ -699,7 +699,7 @@ def test_a_format0_source_is_refused_before_any_work(built, tmp_path, suffix):
 def test_a_step_refuses_a_format0_file_naming_no_other_step(built, tmp_path, step):
     from conftest import write_format0
 
-    from cardiac_geometries.steps import celltype_file, fibres_file, refine_file, rotate_file
+    from cardiac_geometries.steps import celltype_file, fibers_file, refine_file, rotate_file
 
     folder = comm.bcast(tmp_path, root=0)
     geo = Geometry.from_file(comm, built / "biv.h5")
@@ -708,7 +708,7 @@ def test_a_step_refuses_a_format0_file_naming_no_other_step(built, tmp_path, ste
     run = {
         "rotate": lambda: rotate_file(old, folder / "out.h5", target_normal=[1, 0, 0], comm=comm),
         "refine": lambda: refine_file(old, folder / "out.h5", levels=1, comm=comm),
-        "fibres": lambda: fibres_file(old, comm=comm),
+        "fibers": lambda: fibers_file(old, comm=comm),
         "celltype": lambda: celltype_file(old, comm=comm),
     }[step]
     with pytest.raises(ValueError) as e:
@@ -745,17 +745,17 @@ def test_a_plain_out_is_replaced_atomically(built, tmp_path, monkeypatch):
     assert not _work_folders(out)
 
 
-def test_from_volume_fibres_in_its_data_file_are_refused_beside_fibres(tmp_path):
+def test_from_volume_fibers_in_its_data_file_are_refused_beside_fibers(tmp_path):
     folder = comm.bcast(tmp_path, root=0)
     for name in ("v.vtu", "a.ply"):
         _write(folder / name, "")
-    _write(folder / "data.toml", '[fibers]\nf0 = "fibre_dir"\n')
+    _write(folder / "data.toml", '[fibers]\nf0 = "fiber_dir"\n')
     recipe = _write(
         folder / "recipe.toml",
         '[generator]\ntype = "from_volume"\nvolume = "v.vtu"\nunit = "mm"\ndata = "data.toml"\n'
-        '[generator.surfaces]\nEPI = "a.ply"\n[fibres]\n',
+        '[generator.surfaces]\nEPI = "a.ply"\n[fibers]\n',
     )
-    with pytest.raises(ValueError, match=r"\[fibres\].*data.toml.*fibers"):
+    with pytest.raises(ValueError, match=r"\[fibers\].*data.toml.*fibers"):
         resolve(recipe, comm=comm)
     out = folder / "out.h5"
     r = _run("build", recipe, out)
@@ -834,7 +834,7 @@ unit = "m"
 [rotate]
 target_normal = [1.0, 0.0, 0.0]
 
-[fibres]
+[fibers]
 method = "ldrb"
 space = "P_1"
 angles = "ldrb.toml"
@@ -846,7 +846,7 @@ angles = "ldrb.toml"
     generator = geo.info["recipe"]["generator"]
     assert generator["create_fibers"] is False and generator["scale"] == 1e-3
     assert "fiber_method" not in generator
-    assert geo.info["fibres"]["space"] == "P_1"
+    assert geo.info["fibers"]["space"] == "P_1"
 
 
 def test_inspect_prints_the_recipe(built):
@@ -855,14 +855,14 @@ def test_inspect_prints_the_recipe(built):
     # only rank 0 prints
     lines = comm.bcast(r.output, root=0).splitlines()
     (recipe,) = [ln for ln in lines if ln.startswith("recipe")]
-    assert recipe.split(None, 1)[1] == "source biv.h5, refine 1, fibres ldrb DG_0, celltype"
+    assert recipe.split(None, 1)[1] == "source biv.h5, refine 1, fibers ldrb DG_0, celltype"
     (inputs,) = [ln for ln in lines if ln.startswith("inputs")]
     for path in ("ldrb.toml", "biv.h5"):
         assert f"{path} {_sha256(built / path)[:12]}" in inputs
     out = comm.bcast(_run("inspect", built / "biv.h5").output, root=0)
     (mech,) = [ln for ln in out.splitlines() if ln.startswith("recipe")]
-    # a Quadrature fibre space is described too, not a crash
-    assert mech.split(None, 1)[1] == "generator biv_ellipsoid, rotate, fibres ldrb Quadrature_2"
+    # a Quadrature fiber space is described too, not a crash
+    assert mech.split(None, 1)[1] == "generator biv_ellipsoid, rotate, fibers ldrb Quadrature_2"
 
 
 def test_a_file_rebuilds_from_its_printed_recipe(built, tmp_path):

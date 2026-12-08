@@ -15,7 +15,7 @@ from cardiac_geometries import mesh as cgmesh
 from cardiac_geometries.check import check
 from cardiac_geometries.cli import app
 from cardiac_geometries.geometry import Geometry
-from cardiac_geometries.steps import celltype_file, fibres_file, refine_file
+from cardiac_geometries.steps import celltype_file, fibers_file, refine_file
 
 comm = MPI.COMM_WORLD
 FACETS = ("LV", "RV", "EPI", "BASE")
@@ -215,13 +215,13 @@ def test_refine_carries_a_dg0_celltype(src, folder):
     assert geo.additional_data_info["celltype"]["values"]
 
 
-def test_refine_drops_the_fibres_with_a_warning(src, folder, caplog):
+def test_refine_drops_the_fibers_with_a_warning(src, folder, caplog):
     pytest.importorskip("ldrb")
-    fibres_file(src, space="P_1", comm=comm)
+    fibers_file(src, space="P_1", comm=comm)
     out = folder / "out.h5"
     with caplog.at_level(logging.WARNING):
         refine_file(src, out, levels=1, comm=comm)
-    assert "geox fibres" in caplog.text
+    assert "geox fibers" in caplog.text
     geo = Geometry.from_file(comm, out)
     assert geo.f0 is None and geo.s0 is None and geo.n0 is None
 

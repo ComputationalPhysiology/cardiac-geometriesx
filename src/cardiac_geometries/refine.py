@@ -8,7 +8,7 @@ cell on its parent's rank) and carries over:
 * a continuous P1 field (any block size), interpolated from the parent mesh;
 * a DG0 field, each child cell taking its parent's value.
 
-Anything else is refused unless it is dropped. The fibres are not carried (they are computed
+Anything else is refused unless it is dropped. The fibers are not carried (they are computed
 again on the refined mesh), and edge and vertex tags are dropped, with their markers.
 """
 
@@ -72,8 +72,8 @@ def refine_geometry(geometry: Geometry, levels: int, drop: Sequence[str] = ()) -
     Returns
     -------
     Geometry
-        The refined geometry, with ``info["mesh_refinement"]`` set. Its fibres are None, and
-        its info holds no ``"fibres"`` entry.
+        The refined geometry, with ``info["mesh_refinement"]`` set. Its fibers are None, and
+        its info holds no ``"fibers"`` entry.
 
     Raises
     ------
@@ -122,8 +122,8 @@ def refine_geometry(geometry: Geometry, levels: int, drop: Sequence[str] = ()) -
 
     if geometry.f0 is not None or geometry.s0 is not None or geometry.n0 is not None:
         logger.warning(
-            "refinement does not carry the fibres: dropping them. "
-            "Compute them again with `geox fibres`"
+            "refinement does not carry the fibers: dropping them. "
+            "Compute them again with `geox fibers`"
         )
     if geometry.efun is not None or geometry.vfun is not None:
         logger.warning("refinement does not carry edge and vertex tags: dropping them")
@@ -186,7 +186,7 @@ def refine_geometry(geometry: Geometry, levels: int, drop: Sequence[str] = ()) -
         mesh = new_mesh
 
     info = dict(geometry.info)
-    info.pop("fibres", None)  # the fibres are not carried, so neither is how they were made
+    info.pop("fibers", None)  # the fibers are not carried, so neither is how they were made
     info["mesh_refinement"] = {"levels": levels, "dropped": list(drop)}
     additional_data: dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function] = {
         n: (tags[n] if k == "tags" else fields[n]) for n, k in kinds.items()

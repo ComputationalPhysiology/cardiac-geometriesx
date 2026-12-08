@@ -2619,7 +2619,7 @@ def from_volume(
             if f.function_space.value_size != 3:
                 raise ValueError(
                     f"fibers[{k}]: {fibers[k]!r} has shape {tuple(f.function_space.value_shape)}, "
-                    "a fibre needs 3 components"
+                    "a fiber needs 3 components"
                 )
     additional_data: dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function] = {}
     additional_data_info: dict[str, dict[str, Any]] = {}

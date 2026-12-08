@@ -82,7 +82,7 @@ def summarize(geometry: Geometry, path: Path | None = None) -> dict[str, Any]:
     lo = np.min(comm.allgather(lo_local.tolist()), axis=0).tolist()
     hi = np.max(comm.allgather(hi_local.tolist()), axis=0).tolist()
 
-    fibres: dict[str, Any] = {}
+    fibers: dict[str, Any] = {}
     arrays = {n: getattr(geometry, n) for n in FIBER_NAMES}
     arrays = {n: u for n, u in arrays.items() if u is not None}
     owned = {n: _check._owned(u) for n, u in arrays.items()}
@@ -94,7 +94,7 @@ def summarize(geometry: Geometry, path: Path | None = None) -> dict[str, Any]:
             for m in other
             if owned[n].shape == owned[m].shape
         ]
-        fibres[n] = {
+        fibers[n] = {
             "element": _check.describe_data(arrays[n]),
             "max_norm_error": _check.max_norm_error(comm, owned[n]),
             "max_dot": max(dots) if dots else None,
@@ -125,7 +125,7 @@ def summarize(geometry: Geometry, path: Path | None = None) -> dict[str, Any]:
         "cells": _tag_counts(geometry, geometry.cfun, tdim),
         "exterior_facets": total,
         "untagged_exterior_facets": untagged,
-        "fibres": fibres,
+        "fibres": fibers,  # the key of 0.24, kept for readers of the JSON
         "fields": fields,
         "electrodes": dict(geometry.electrodes),
         "info": info,
@@ -166,8 +166,8 @@ def _recipe_steps(recipe: dict[str, Any]) -> list[str]:
             steps.append(f"source {values.get('file', '')}".rstrip())
         elif table == "refine":
             steps.append(f"refine {values.get('levels', '')}".rstrip())
-        elif table == "fibres":
-            steps.append(f"fibres {values.get('method', '')} {values.get('space', '')}".rstrip())
+        elif table == "fibers":
+            steps.append(f"fibers {values.get('method', '')} {values.get('space', '')}".rstrip())
         else:
             steps.append(table)
     return steps
@@ -215,9 +215,9 @@ def format_summary(summary: dict[str, Any]) -> str:
         text = f"{', '.join(f)} on {' and '.join(elements)}: |f| - 1 at most {err:.1e}"
         if dots:
             text += f", dot product at most {max(dots):.1e}"
-        lines.append(f"fibres   {text}")
+        lines.append(f"fibers   {text}")
     else:
-        lines.append("fibres   none")
+        lines.append("fibers   none")
 
     if s["fields"]:
         for i, (name, fld) in enumerate(s["fields"].items()):

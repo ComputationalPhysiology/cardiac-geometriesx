@@ -1,4 +1,4 @@
-"""``geox fibres``, ``add_ldrb_fibers`` and the LDRB angles file."""
+"""``geox fibers``, ``add_ldrb_fibers`` and the LDRB angles file."""
 
 import copy
 import inspect
@@ -22,7 +22,7 @@ from cardiac_geometries.fibers.angles import (
     resolve_ldrb_angles,
 )
 from cardiac_geometries.geometry import Geometry
-from cardiac_geometries.steps import fibres_file
+from cardiac_geometries.steps import fibers_file
 
 comm = MPI.COMM_WORLD
 
@@ -70,8 +70,8 @@ def _by_position(u) -> tuple[np.ndarray, np.ndarray]:
 
 
 @pytest.mark.parametrize("space", ["P_1", "DG_0", "Quadrature_2"])
-def test_fibres_command_writes_unit_fibres(file, space):
-    r = _run("fibres", file, "--fiber-space", space)
+def test_fibers_command_writes_unit_fibers(file, space):
+    r = _run("fibers", file, "--fiber-space", space)
     assert r.exit_code == 0, r.output
     geo = Geometry.from_file(comm, file)
     assert geo.f0 is not None and geo.s0 is not None and geo.n0 is not None
@@ -79,21 +79,21 @@ def test_fibres_command_writes_unit_fibres(file, space):
     for u in (geo.f0, geo.s0, geo.n0):
         assert expected[space] in str(u.ufl_element())
     assert not [p for p in check(geo) if p.code == "C7"]
-    fibres = geo.info["fibres"]
-    assert fibres["method"] == "ldrb" and fibres["space"] == space
-    assert set(fibres["angles"]) == set(LDRB_ANGLE_KEYS)
+    fibers = geo.info["fibers"]
+    assert fibers["method"] == "ldrb" and fibers["space"] == space
+    assert set(fibers["angles"]) == set(LDRB_ANGLE_KEYS)
 
 
 @pytest.mark.parametrize("space", ["P1", "Quadrature6", "R_1", "P_x", "P_0"])
-def test_a_misspelt_fibre_space_is_refused_by_name(file, space):
+def test_a_misspelt_fiber_space_is_refused_by_name(file, space):
     """Before ldrb runs, with a message naming the space, not an unpacking error."""
     from cardiac_geometries.fibers import add_ldrb_fibers
 
     geo = Geometry.from_file(comm, file)
     with pytest.raises(ValueError, match=f"space.*'{space}'.*family_degree"):
         add_ldrb_fibers(geo, space=space)
-    assert geo.f0 is None and "fibres" not in geo.info
-    r = _run("fibres", file, "--fiber-space", space)
+    assert geo.f0 is None and "fibers" not in geo.info
+    r = _run("fibers", file, "--fiber-space", space)
     assert r.exit_code != 0
     assert "--fiber-space" in r.output and repr(space) in r.output
     assert Geometry.from_file(comm, file).f0 is None
@@ -106,29 +106,29 @@ def test_the_space_check_accepts_the_spaces_ldrb_reads(space):
     check_fiber_space(space)
 
 
-def test_fibres_twice_keeps_one_set(file, tmp_path, caplog):
-    assert _run("fibres", file).exit_code == 0
+def test_fibers_twice_keeps_one_set(file, tmp_path, caplog):
+    assert _run("fibers", file).exit_code == 0
     second = _angles_file(Path(comm.bcast(str(tmp_path), root=0)), alpha_endo_lv=60)
     with caplog.at_level(logging.WARNING):
-        r = _run("fibres", file, "--ldrb", second)
+        r = _run("fibers", file, "--ldrb", second)
     assert r.exit_code == 0, r.output
-    assert "replacing the fibres" in caplog.text
+    assert "replacing the fibers" in caplog.text
     geo = Geometry.from_file(comm, file)
     assert geo.f0 is not None
-    assert geo.info["fibres"]["angles"]["alpha_endo_lv"] == 60.0
+    assert geo.info["fibers"]["angles"]["alpha_endo_lv"] == 60.0
     assert not [p for p in check(geo) if p.code == "C7"]
 
 
-def test_fibres_refuses_a_file_without_a_base(biv, tmp_path):
+def test_fibers_refuses_a_file_without_a_base(biv, tmp_path):
     path = comm.bcast(tmp_path / "nobase.h5", root=0)
     markers = {k: v for k, v in biv.markers.items() if k != "BASE"}
     Geometry(mesh=biv.mesh, markers=markers, cfun=biv.cfun, ffun=biv.ffun, unit="cm").save(path)
-    r = _run("fibres", path)
+    r = _run("fibers", path)
     assert r.exit_code != 0
     assert "a base" in r.output
 
 
-def test_fibres_reads_old_and_standard_names(biv, tmp_path):
+def test_fibers_reads_old_and_standard_names(biv, tmp_path):
     folder = Path(comm.bcast(str(tmp_path), root=0))
     renamed = {
         {"LV": "LV_ENDO", "RV": "RV_ENDO"}.get(k, k): v
@@ -137,7 +137,7 @@ def test_fibres_reads_old_and_standard_names(biv, tmp_path):
     old, standard = folder / "old.h5", folder / "standard.h5"
     for path, markers in ((old, biv.markers), (standard, renamed)):
         Geometry(mesh=biv.mesh, markers=markers, cfun=biv.cfun, ffun=biv.ffun, unit="cm").save(path)
-        fibres_file(path)
+        fibers_file(path)
     a = Geometry.from_file(comm, old).f0
     b = Geometry.from_file(comm, standard).f0
     assert a is not None and b is not None
@@ -195,7 +195,7 @@ def test_an_explicit_zero_angle_reaches_ldrb(biv, tmp_path):
         Geometry(mesh=biv.mesh, markers=biv.markers, cfun=biv.cfun, ffun=biv.ffun, unit="cm").save(
             path
         )
-        fibres_file(path, angles={"beta_endo_rv": beta})
+        fibers_file(path, angles={"beta_endo_rv": beta})
         f0 = Geometry.from_file(comm, path).f0
         assert f0 is not None
         arrays.append(_by_position(f0))
