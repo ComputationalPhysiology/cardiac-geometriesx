@@ -14,6 +14,7 @@ import io4dolfinx
 
 from . import __version__, utils
 from .check import check, has_errors
+from .electrodes import read_electrodes
 from .geometry import Geometry, find_geometry_file, infer_io_backend
 from .input_tables import (
     DATA_FIELD_KEYS,
@@ -24,7 +25,7 @@ from .input_tables import (
 from .metadata import UNITS
 from .standard import FIELD_INFO_KEYS
 
-MAPPING_KEYS = ("unit", "facets", "cells", "fields", "info")
+MAPPING_KEYS = ("unit", "facets", "cells", "fields", "info", "electrodes")
 
 
 def load_mapping(path: Path) -> dict[str, Any]:
@@ -207,7 +208,7 @@ def _is_folder(source: Path) -> bool:
 
 def _refuse_to_delete_the_source(source: Path, out: Path) -> None:
     """Saving `out` replaces a file at `out` and deletes the JSON files of its stem, which a
-    format-0 source keeps its markers and fibres in, so `out` must not be the source's geometry
+    format-0 source keeps its markers and fibers in, so `out` must not be the source's geometry
     file nor share its folder and stem."""
     src_file = find_geometry_file(source) if _is_folder(source) else source
     if src_file is None:
@@ -303,6 +304,10 @@ def convert(
         )
         additional_data_info[name] = {k: field[k] for k in FIELD_INFO_KEYS if k in field}
 
+    electrodes = dict(geo.electrodes)
+    if "electrodes" in spec:
+        electrodes = read_electrodes(spec["electrodes"], folder, unit)
+
     info = {
         "mesh_type": "converted",
         "source": source.name,
@@ -325,6 +330,7 @@ def convert(
         additional_data=additional_data,
         additional_data_info=additional_data_info,
         unit=unit,
+        electrodes=electrodes,
     )
     problems = check(result)
     if has_errors(problems):

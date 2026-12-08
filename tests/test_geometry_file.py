@@ -101,8 +101,8 @@ def num_owned_tagged(geo: Geometry, tags: dolfinx.mesh.MeshTags) -> int:
     return geo.mesh.comm.allreduce(int(np.sum(tags.indices < size_local)), op=MPI.SUM)
 
 
-def assert_same_fibres(new: Geometry, old: Geometry) -> None:
-    """The fibres of `new` are those of `old`: their global sums agree, and every dof of
+def assert_same_fibers(new: Geometry, old: Geometry) -> None:
+    """The fibers of `new` are those of `old`: their global sums agree, and every dof of
     ``f0``, ``s0`` and ``n0`` holds ``e_x``, ``e_y`` and ``e_z``."""
     for axis, name in enumerate(("f0", "s0", "n0")):
         u, v = getattr(new, name), getattr(old, name)
@@ -141,7 +141,7 @@ def test_format1_round_trip(tmp_path, backend, suffix, fields):
     assert new.file_format == 1 and new.unit == "mm" and new.info["source"] == "test"
     assert new.markers == {"EPI": [40, 2], "Wall": [1, 3]}
     assert new.additional_data_info == expected_field_info(fields)
-    assert_same_fibres(new, geo)
+    assert_same_fibers(new, geo)
     assert_same_fields(new, geo)
     assert new.cfun is not None and new.ffun is not None
     assert num_owned_tagged(new, new.cfun) == 162 and set(new.cfun.values) <= {1}
@@ -173,7 +173,7 @@ def test_moved_and_renamed_file_keeps_its_metadata(tmp_path, backend, suffix, fi
     assert new.unit == "cm"
     assert new.info == {**geo.info, "cardiac_geometry_version": cg.__version__}
     assert new.additional_data_info == expected_field_info(fields)
-    assert_same_fibres(new, geo)
+    assert_same_fibers(new, geo)
     assert_same_fields(new, geo)
 
 
@@ -195,7 +195,7 @@ def test_format0_file_still_loads(tmp_path, backend, suffix):
     assert new.info == {}
     assert new.markers == {"EPI": [40, 2], "Wall": [1, 3]}
     assert new.f0 is not None
-    assert_same_fibres(new, geo)
+    assert_same_fibers(new, geo)
     u = new.additional_data["position"]
     assert isinstance(u, dolfinx.fem.Function)
     n = u.function_space.dofmap.index_map.size_local
@@ -238,7 +238,7 @@ def test_higher_format_without_a_version_says_unknown(tmp_path):
 def test_save_writes_info(tmp_path):
     comm = MPI.COMM_WORLD
     path = comm.bcast(tmp_path, root=0) / "geometry.h5"
-    geo = make_cube_geometry(comm, fibres=False, fields=False)
+    geo = make_cube_geometry(comm, fibers=False, fields=False)
     geo.info = {"mesh_type": "cube", "nested": {"angles": [60, -60]}, "note": "µ ø"}
     geo.save(path)
     new = Geometry.from_file(comm, path)
@@ -249,7 +249,7 @@ def test_save_records_the_version_that_wrote_the_file(tmp_path):
     comm = MPI.COMM_WORLD
     folder = comm.bcast(tmp_path, root=0)
     assert isinstance(cg.__version__, str) and cg.__version__
-    geo = make_cube_geometry(comm, fibres=False, fields=False)  # built by hand: no version
+    geo = make_cube_geometry(comm, fibers=False, fields=False)  # built by hand: no version
     geo.info = {"source": "test"}
     geo.save(folder / "geometry.h5")
     assert geo.info == {"source": "test"}  # the caller's info is not changed
@@ -298,9 +298,9 @@ def test_save_deletes_the_sidecars_of_a_format0_file(tmp_path, backend, suffix):
 
 
 @BACKENDS
-def test_fibres_appended_with_save_microstructure_join_the_metadata(tmp_path, backend, suffix):
-    """demos/ukb_atlas.py's pattern: save_geometry without fibres, then save_microstructure
-    into the same file. The fibres must load, and nothing may be written beside the file."""
+def test_fibers_appended_with_save_microstructure_join_the_metadata(tmp_path, backend, suffix):
+    """demos/ukb_atlas.py's pattern: save_geometry without fibers, then save_microstructure
+    into the same file. The fibers must load, and nothing may be written beside the file."""
     comm = MPI.COMM_WORLD
     path = comm.bcast(tmp_path, root=0) / f"geometry{suffix}"
     geo = make_cube_geometry(comm, fields=False)
@@ -313,7 +313,7 @@ def test_fibres_appended_with_save_microstructure_join_the_metadata(tmp_path, ba
     assert new.file_format == 1 and new.unit == "mm"
     assert new.markers == {"EPI": [40, 2], "Wall": [1, 3]}
     assert new.ffun is not None
-    assert_same_fibres(new, geo)
+    assert_same_fibers(new, geo)
 
 
 @BACKENDS
@@ -328,7 +328,7 @@ def test_save_microstructure_keeps_the_sidecar_of_a_format0_file(tmp_path, backe
 
     new = Geometry.from_file(comm, path)
     assert new.file_format == 0
-    assert_same_fibres(new, geo)
+    assert_same_fibers(new, geo)
 
 
 def test_default_backend_is_h5py():
@@ -349,7 +349,7 @@ def test_a_bp_file_is_written_and_read_with_adios2(tmp_path):
     assert path.is_dir()
     new = Geometry.from_file(comm, path)
     assert new.file_format == 1 and new.unit == "mm"
-    assert_same_fibres(new, geo)
+    assert_same_fibers(new, geo)
 
 
 def test_refine_keeps_unit(tmp_path):
@@ -395,7 +395,7 @@ def test_element_array_round_trip(dim, element, array):
 
 
 def test_an_element_array_of_four_entries_is_a_3_vector():
-    """Arrays written before the value shape was recorded (format 0, and the fibres)."""
+    """Arrays written before the value shape was recorded (format 0, and the fibers)."""
     mesh = dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 1, 1, 1)
     p1 = dolfinx.fem.functionspace(mesh, ("P", 1, (3,))).ufl_element()
     assert utils.array2element((P, TET, 1, 0)) == p1
@@ -435,9 +435,7 @@ def test_rotate_keeps_unit_and_info_through_the_cli(tmp_path):
     from click.testing import CliRunner
 
     comm = MPI.COMM_WORLD
-    if comm.size > 1:
-        pytest.skip("rotate works in serial.")
-    geo = make_cube_geometry(comm, fibres=False, fields=False)
+    geo = make_cube_geometry(comm, fibers=False, fields=False)
     # the base is the face z = 0
     mesh = geo.mesh
     facets = dolfinx.mesh.locate_entities_boundary(
@@ -449,18 +447,21 @@ def test_rotate_keeps_unit_and_info_through_the_cli(tmp_path):
     geo.markers = {"BASE": (7, 2), "Wall": (1, 3)}
     geo.info = {"mesh_type": "cube"}
     geo.additional_data_info = {}
+    tmp_path = comm.bcast(tmp_path, root=0)
     src = tmp_path / "src"
-    src.mkdir()
+    if comm.rank == 0:
+        src.mkdir()
+    comm.barrier()
     geo.save(src / "geometry.h5")
 
-    out = tmp_path / "rotated"
+    out = comm.bcast(tmp_path, root=0) / "rotated.h5"
     res = CliRunner().invoke(
         cg.cli.rotate,
-        [str(src), "-o", str(out), "--target-normal", "0.0", "1.0", "0.0"],
+        [str(src / "geometry.h5"), str(out), "--target-normal", "0.0", "1.0", "0.0"],
     )
     assert res.exit_code == 0, res.output
-    assert (out / "markers.json").exists() and (out / "info.json").exists()
-    new = Geometry.from_file(comm, out / "geometry.h5")
+    assert [p.name for p in out.parent.iterdir() if "rotated" in p.name] == ["rotated.h5"]
+    new = Geometry.from_file(comm, out)
     assert new.unit == "mm"
     assert new.info["mesh_type"] == "cube"
     assert "rotation_matrix" in new.info
@@ -492,9 +493,7 @@ def test_rotate_cli_reads_an_old_folder_without_a_deprecation_warning(tmp_path):
     from click.testing import CliRunner
 
     comm = MPI.COMM_WORLD
-    if comm.size > 1:
-        pytest.skip("rotate works in serial.")
-    geo = make_cube_geometry(comm, fibres=False, fields=False)
+    geo = make_cube_geometry(comm, fibers=False, fields=False)
     mesh = geo.mesh
     facets = dolfinx.mesh.locate_entities_boundary(
         mesh, mesh.topology.dim - 1, lambda x: np.isclose(x[2], 0.0)
@@ -507,24 +506,29 @@ def test_rotate_cli_reads_an_old_folder_without_a_deprecation_warning(tmp_path):
     mesh.name = "Mesh"
     geo.cfun.name = "Cell tags"
     ffun.name = "Facet tags"
+    tmp_path = comm.bcast(tmp_path, root=0)
     old = tmp_path / "old"
-    old.mkdir()
+    if comm.rank == 0:
+        old.mkdir()
+    comm.barrier()
     utils.save_mesh_to_xdmf(
         comm=comm, fname=old / "mesh.xdmf", mesh=mesh, ct=geo.cfun, ft=ffun, et=None, vt=None
     )
-    (old / "markers.json").write_text(json.dumps(markers))
-    (old / "info.json").write_text(json.dumps({"mesh_type": "cube"}))
+    if comm.rank == 0:
+        (old / "markers.json").write_text(json.dumps(markers))
+        (old / "info.json").write_text(json.dumps({"mesh_type": "cube"}))
+    comm.barrier()
     assert not (old / "geometry.h5").exists() and not (old / "geometry.bp").exists()
 
-    out = tmp_path / "rotated"
+    out = comm.bcast(tmp_path, root=0) / "rotated.h5"
     with warnings.catch_warnings():
         warnings.filterwarnings("error", message=".*(from_folder|save_folder).*")
         res = CliRunner().invoke(
             cg.cli.rotate,
-            [str(old), "-o", str(out), "--target-normal", "0.0", "1.0", "0.0"],
+            [str(old), str(out), "--target-normal", "0.0", "1.0", "0.0"],
         )
     assert res.exit_code == 0, res.output
-    new = Geometry.from_file(comm, out / "geometry.h5")
+    new = Geometry.from_file(comm, out)
     assert new.markers["BASE"] == [7, 2]
     assert "rotation_matrix" in new.info
 
@@ -551,7 +555,7 @@ def test_save_beside_a_format0_file_of_the_other_backend_keeps_its_json_files(
     tmp_path, backend, suffix
 ):
     """The JSON files of a stem belong to the format-0 file of the other backend, which needs
-    them: saving keeps them, and that file still reads with its markers and fibres."""
+    them: saving keeps them, and that file still reads with its markers and fibers."""
     comm = MPI.COMM_WORLD
     folder = comm.bcast(tmp_path, root=0)
     other = folder / f"geometry{'.bp' if suffix == '.h5' else '.h5'}"
@@ -657,23 +661,24 @@ def test_save_warns_about_info_without_data(tmp_path, caplog):
     assert "ghost" not in Geometry.from_file(comm, path).additional_data_info
 
 
-def test_a_format1_fibre_that_cannot_be_read_is_an_error(tmp_path):
+def test_a_format1_fiber_that_cannot_be_read_is_an_error(tmp_path):
     comm = MPI.COMM_WORLD
     path = comm.bcast(tmp_path, root=0) / "geometry.h5"
     geo = make_cube_geometry(comm, fields=False)
     geo.save(path)
     document = metadata.read_metadata(path, comm, "h5py")
     assert document is not None and "f0" in document["microstructure"]
-    # a file whose metadata lists a fibre that it does not hold
+    # a file whose metadata lists a fiber that it does not hold
     bare = comm.bcast(tmp_path, root=0) / "bare.h5"
-    make_cube_geometry(comm, fibres=False, fields=False).save(bare)
+    make_cube_geometry(comm, fibers=False, fields=False).save(bare)
     metadata.write_metadata(bare, comm, document, "h5py")
     with pytest.raises(KeyError):
         Geometry.from_file(comm, bare)
 
 
 @pytest.mark.skipif(MPI.COMM_WORLD.size > 1, reason="rotate works in serial")
-def test_rotate_warns_about_the_data_it_drops(tmp_path, caplog):
+def test_rotate_carries_the_scalar_fields(tmp_path, caplog):
+    """Scalar fields are carried as they are, with their info, and nothing is dropped."""
     comm = MPI.COMM_WORLD
     geo = make_cube_geometry(comm)
     mesh = geo.mesh
@@ -683,7 +688,11 @@ def test_rotate_warns_about_the_data_it_drops(tmp_path, caplog):
     values = np.where(mid[:, 0] < 1e-9, 41, geo.ffun.values).astype(np.int32)
     geo.ffun = dolfinx.mesh.meshtags(mesh, tdim - 1, idx, values)
     geo.markers["BASE"] = (41, 2)
+    before = {n: u.x.array.copy() for n, u in geo.additional_data.items()}
     with caplog.at_level("WARNING"):
         rotated = geo.rotate(target_normal=np.array([0.0, 0.0, 1.0]), base_marker="BASE")
-    assert "celltype" in caplog.text and "activation_time" in caplog.text
-    assert rotated.additional_data == {}
+    assert "dropping" not in caplog.text
+    assert set(rotated.additional_data) == {"celltype", "activation_time"}
+    assert rotated.additional_data_info == geo.additional_data_info
+    for name, values in before.items():
+        np.testing.assert_array_equal(rotated.additional_data[name].x.array, values)

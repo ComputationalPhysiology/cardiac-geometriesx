@@ -24,7 +24,7 @@ OLD_FACET_NAMES: dict[str, str] = {
     "LV": "LV_ENDO",
     "RV": "RV_ENDO",
 }
-#: The names of the fibre fields: fibre, sheet and sheet-normal directions.
+#: The names of the fiber fields: fiber, sheet and sheet-normal directions.
 FIBER_NAMES: tuple[str, ...] = ("f0", "s0", "n0")
 #: What a field says about itself; a field needs at least one of them (rule C8).
 FIELD_INFO_KEYS: tuple[str, ...] = ("unit", "values", "description")

@@ -45,8 +45,8 @@ def test_export_cube(tmp_path):
 
 @serial_only
 @pytest.mark.parametrize("space", ["P_2", "Quadrature_2"])
-def test_export_fibres_on_other_spaces(space, tmp_path):
-    geo = make_cube_geometry(comm, fibres=False, fields=False)
+def test_export_fibers_on_other_spaces(space, tmp_path):
+    geo = make_cube_geometry(comm, fibers=False, fields=False)
     V = utils.space_from_string(space, geo.mesh, dim=3)
     f0 = dolfinx.fem.Function(V, name="f0")
     f0.x.array[:] = np.tile([1.0, 0.0, 0.0], f0.x.array.size // 3)
@@ -66,7 +66,7 @@ def test_export_fibres_on_other_spaces(space, tmp_path):
 
 @serial_only
 def test_mesh_only(tmp_path):
-    geo = make_cube_geometry(comm, fibres=False, fields=False)
+    geo = make_cube_geometry(comm, fibers=False, fields=False)
     geo.ffun = None
     geo.cfun = None
     files = export(geo, tmp_path / "viz")
@@ -193,7 +193,7 @@ def test_generator_on_several_ranks_does_not_export(tmp_path, caplog):
 
 @serial_only
 def test_export_puts_every_value_on_its_own_cell_or_point(tmp_path):
-    geo = make_cube_geometry(comm, fibres=False, fields=False)
+    geo = make_cube_geometry(comm, fibers=False, fields=False)
     mesh_ = geo.mesh
     tdim = mesh_.topology.dim
     ncells = mesh_.topology.index_map(tdim).size_local
