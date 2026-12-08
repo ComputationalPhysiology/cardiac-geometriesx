@@ -159,11 +159,13 @@ def refine_geometry(geometry: Geometry, levels: int, drop: Sequence[str] = ()) -
         if ffun is not None:
             ffun = _transfer(ffun, new_mesh, parent_cell, parent_facet)
         tags = {n: _transfer(t, new_mesh, parent_cell, parent_facet) for n, t in tags.items()}
-        n_cells = new_mesh.topology.index_map(tdim).size_local
+        cell_map = new_mesh.topology.index_map(tdim)
+        n_cells = cell_map.size_local
         cells = np.arange(n_cells, dtype=np.int32)
         # `parent_cell` is in the order the cells had before the new mesh reordered them, and
-        # `original_cell_index` numbers them globally in that order (each rank kept its own)
-        offset = new_mesh.comm.exscan(n_cells) or 0
+        # `original_cell_index` numbers them globally in that order (each rank kept its own),
+        # from the number of cells the lower ranks own: the start of this rank's range
+        offset = int(cell_map.local_range[0])
         original = np.asarray(new_mesh.topology.original_cell_index[:n_cells]) - offset
         assert original.min(initial=0) >= 0 and original.max(initial=0) < len(parent_cell)
         parent_of = parent_cell[original]
