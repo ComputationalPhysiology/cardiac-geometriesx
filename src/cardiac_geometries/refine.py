@@ -72,7 +72,8 @@ def refine_geometry(geometry: Geometry, levels: int, drop: Sequence[str] = ()) -
     Returns
     -------
     Geometry
-        The refined geometry, with ``info["mesh_refinement"]`` set. Its fibers are None, and
+        The refined geometry, with ``info["mesh_refinement"]`` set to the levels and dropped
+        fields of every refinement it went through, this one included. Its fibers are None, and
         its info holds no ``"fibers"`` entry.
 
     Raises
@@ -187,7 +188,11 @@ def refine_geometry(geometry: Geometry, levels: int, drop: Sequence[str] = ()) -
 
     info = dict(geometry.info)
     info.pop("fibers", None)  # the fibers are not carried, so neither is how they were made
-    info["mesh_refinement"] = {"levels": levels, "dropped": list(drop)}
+    # A geometry refined before records its levels and drops: the total is recorded
+    before = info.get("mesh_refinement") or {}
+    dropped = list(before.get("dropped", []))
+    dropped += [n for n in drop if n not in dropped]
+    info["mesh_refinement"] = {"levels": int(before.get("levels", 0)) + levels, "dropped": dropped}
     additional_data: dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function] = {
         n: (tags[n] if k == "tags" else fields[n]) for n, k in kinds.items()
     }

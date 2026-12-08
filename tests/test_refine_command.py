@@ -328,6 +328,18 @@ def test_refine_describes_a_field_it_cannot_carry_briefly():
     assert "array" not in message and "\n" not in message
 
 
+def test_refining_twice_records_the_total(src, folder):
+    """A refined file refined again records every level and every dropped field."""
+    celltype_file(src, space="P_1", comm=comm)
+    once, thrice = folder / "once.h5", folder / "thrice.h5"
+    refine_file(src, once, levels=1, drop=["celltype"], comm=comm)
+    refine_file(once, thrice, levels=2, comm=comm)
+    assert Geometry.from_file(comm, thrice).info["mesh_refinement"] == {
+        "levels": 3,
+        "dropped": ["celltype"],
+    }
+
+
 def test_refine_runs_again_onto_an_existing_bp(src, folder):
     """An adios2 OUT is a folder, which a second run replaces."""
     out = folder / "out.bp"

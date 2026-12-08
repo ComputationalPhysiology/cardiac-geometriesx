@@ -193,7 +193,8 @@ Each step is also a command, and each writes format 1.
 - the fibers are not carried: a P1 fiber field interpolated to a midpoint is shorter than unit
   length, and a quadrature field cannot be interpolated. Compute them on the refined mesh with
   `geox fibers`, or a `[fibers]` step;
-- the file records `info["mesh_refinement"] = {"levels": n, "dropped": [...]}`. The key
+- the file records `info["mesh_refinement"] = {"levels": n, "dropped": [...]}`, the totals of
+  every refinement the geometry went through (a file refined once, then twice more, records 3). The key
   `info["refine"]` is ukb's atlas-surface refinement, so it is not used.
 
 `Geometry.refine` is unchanged: it regenerates the fibers from `info`.
