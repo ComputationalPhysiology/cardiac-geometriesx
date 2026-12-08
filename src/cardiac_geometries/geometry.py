@@ -297,6 +297,39 @@ def save_geometry(
     comm.barrier()
 
 
+def _rotate_additional_data(
+    additional_data: Mapping[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function],
+    R: np.ndarray,
+) -> tuple[dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function], list[str]]:
+    """The entries of `additional_data` that a rotation by `R` carries, those of vectors and
+    tensors rotated in place, and the names of those it drops (:meth:`Geometry.rotate`)."""
+    carried: dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function] = {}
+    dropped: list[str] = []
+    for name, data in additional_data.items():
+        if isinstance(data, dolfinx.mesh.MeshTags):
+            carried[name] = data  # tags are of the topology, which a rotation keeps
+            continue
+        if not isinstance(data, dolfinx.fem.Function):
+            dropped.append(name)
+            continue
+        shape = tuple(data.function_space.value_shape)
+        # A blocked space holds a value at each point, which rotates as the value does
+        blocked = data.function_space.dofmap.bs == int(np.prod(shape, dtype=int))
+        if shape == ():
+            carried[name] = data
+        elif blocked and shape == (3,):
+            vectors = data.x.array.reshape(-1, 3)
+            data.x.array[:] = (vectors @ R.T).ravel()
+            carried[name] = data
+        elif blocked and shape == (3, 3):
+            tensors = data.x.array.reshape(-1, 3, 3)
+            data.x.array[:] = (R @ tensors @ R.T).ravel()
+            carried[name] = data
+        else:
+            dropped.append(name)
+    return carried, dropped
+
+
 @dataclass
 class Geometry:
     mesh: dolfinx.mesh.Mesh
@@ -846,7 +879,11 @@ class Geometry:
         (:func:`~cardiac_geometries.utils.compute_base_data`). So after rotating to ``(1, 0,
         0)`` the heart lies on the +x side of its base, on any number of ranks. The mesh is
         moved in place, and the fibers and electrodes are rotated with it; the rotation matrix
-        is recorded as ``info["rotation_matrix"]``. Collective: every rank must call it.
+        is recorded as ``info["rotation_matrix"]``. Of `additional_data`, the tags and scalar
+        fields are carried as they are, and a field of 3-vectors (a direction, say) or of 3 x 3
+        tensors at points (a Lagrange or quadrature space) is rotated in place, as ``R v`` or
+        ``R A R^T``; any other field is dropped with a warning. Collective: every rank must
+        call it.
 
         Parameters
         ----------
@@ -890,10 +927,11 @@ class Geometry:
             n0 = None
 
         self.info["rotation_matrix"] = R_matrix.tolist()
-        if self.additional_data:
+        additional_data, dropped = _rotate_additional_data(self.additional_data, R_matrix)
+        if dropped:
             logger.warning(
-                "rotate does not carry additional_data over: dropping "
-                f"{', '.join(map(repr, self.additional_data))}"
+                "rotate carries tags, scalar fields, 3-vector fields and 3 x 3 tensor fields "
+                f"of point values: dropping {', '.join(map(repr, dropped))}"
             )
 
         return Geometry(
@@ -908,7 +946,10 @@ class Geometry:
             n0=n0,
             info=self.info,
             unit=self.unit,
-            additional_data_info={},
+            additional_data=additional_data,
+            additional_data_info={
+                n: v for n, v in self.additional_data_info.items() if n in additional_data
+            },
             electrodes={
                 name: (R_matrix @ np.asarray(p, dtype=float)).tolist()
                 for name, p in self.electrodes.items()

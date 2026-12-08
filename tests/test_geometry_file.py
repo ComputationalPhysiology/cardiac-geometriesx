@@ -677,7 +677,8 @@ def test_a_format1_fiber_that_cannot_be_read_is_an_error(tmp_path):
 
 
 @pytest.mark.skipif(MPI.COMM_WORLD.size > 1, reason="rotate works in serial")
-def test_rotate_warns_about_the_data_it_drops(tmp_path, caplog):
+def test_rotate_carries_the_scalar_fields(tmp_path, caplog):
+    """Scalar fields are carried as they are, with their info, and nothing is dropped."""
     comm = MPI.COMM_WORLD
     geo = make_cube_geometry(comm)
     mesh = geo.mesh
@@ -687,7 +688,11 @@ def test_rotate_warns_about_the_data_it_drops(tmp_path, caplog):
     values = np.where(mid[:, 0] < 1e-9, 41, geo.ffun.values).astype(np.int32)
     geo.ffun = dolfinx.mesh.meshtags(mesh, tdim - 1, idx, values)
     geo.markers["BASE"] = (41, 2)
+    before = {n: u.x.array.copy() for n, u in geo.additional_data.items()}
     with caplog.at_level("WARNING"):
         rotated = geo.rotate(target_normal=np.array([0.0, 0.0, 1.0]), base_marker="BASE")
-    assert "celltype" in caplog.text and "activation_time" in caplog.text
-    assert rotated.additional_data == {}
+    assert "dropping" not in caplog.text
+    assert set(rotated.additional_data) == {"celltype", "activation_time"}
+    assert rotated.additional_data_info == geo.additional_data_info
+    for name, values in before.items():
+        np.testing.assert_array_equal(rotated.additional_data[name].x.array, values)

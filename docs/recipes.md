@@ -170,7 +170,7 @@ Each step is also a command, and each writes format 1.
 
 | Command | What it does |
 |---|---|
-| `geox rotate IN OUT --target-normal X Y Z [--base-marker BASE]` | Rotates the geometry so that its base normal, which points into the heart, is the target. `OUT` is a file. `IN` is a file, or an old folder. Runs on any number of ranks, with the same result, and rotates the electrodes with the mesh |
+| `geox rotate IN OUT --target-normal X Y Z [--base-marker BASE]` | Rotates the geometry so that its base normal, which points into the heart, is the target. `OUT` is a file (an existing adios2 `.bp` folder is replaced). `IN` is a geometry file of format 1, a folder holding one, or a folder of the older `mesh.xdmf` layout; a file of format 0 is refused (convert it with `geox convert` first). Runs on any number of ranks, with the same result. The electrodes, the fibers, and the fields of 3-vectors and 3 x 3 tensors are rotated with the mesh; tags and scalar fields are carried as they are, and any other field is dropped with a warning |
 | `geox refine IN OUT --levels N [--drop NAME]...` | Refines uniformly `N` times (at least 1), carrying the tags and fields. A mesh of degree 2 or more is refused |
 | `geox fibers FILE [--ldrb ANGLES.toml] [--fiber-space SPACE]` | Computes LDRB fibers into the file (default space `P_1`, `family_degree`; fenicsx-ldrb's defaults without `--ldrb`). Fibers already in the file are replaced, with a warning. Records `info["fibers"]` |
 | `geox celltype FILE [--endo 0.3] [--epi 0.3] [--space P_1]` | Computes `celltype` into the file |

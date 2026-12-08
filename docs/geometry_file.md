@@ -151,7 +151,7 @@ file functions `rotate_file`, `refine_file`, `fibers_file` and `celltype_file` i
 | Command | What it does |
 |---|---|
 | `geox <generator> OUTDIR ...` (`lv-ellipsoid`, `biv-ellipsoid`, `slab`, `ukb`, ...) | Writes `OUTDIR/geometry.h5` in format 1, with the unit. Then it exports into `OUTDIR/viz/`, unless `--no-export` is given. Without pyvista, or on more than one rank, it warns instead |
-| `geox rotate IN OUT --target-normal X Y Z` | Rotates the geometry in `IN` (a geometry file, or an old folder) so that its base normal is the target, and writes the file `OUT` (its suffix picks the backend). The base normal points into the heart, from the base's centroid towards the mesh's, so the result is the same on any number of ranks. Electrodes are rotated with it |
+| `geox rotate IN OUT --target-normal X Y Z` | Rotates the geometry in `IN` (a geometry file of format 1, a folder holding one, or a folder of the older `mesh.xdmf` layout) so that its base normal is the target, and writes the file `OUT` (its suffix picks the backend). The base normal points into the heart, from the base's centroid towards the mesh's, so the result is the same on any number of ranks. Electrodes, fibers, and fields of 3-vectors and 3 x 3 tensors are rotated with it; tags and scalar fields are carried as they are |
 | `geox refine IN OUT --levels N [--drop NAME]...` | Refines the geometry `N` times, carrying its tags and fields ([rules](geometry-recipes-refine)) |
 | `geox fibers FILE [--ldrb ANGLES.toml] [--fiber-space SPACE]` | Computes LDRB fibers into the file |
 | `geox build RECIPE OUT` | Builds a file from a [recipe](recipes.md) |
