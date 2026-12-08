@@ -31,7 +31,6 @@ dependencies = [
     "io4dolfinx>=1.5.1",
     "scifem",
     "scipy",
-    "toml",
 ]
 
 [project.readme]

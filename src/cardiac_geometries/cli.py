@@ -1986,9 +1986,9 @@ def inspect_command(file: Path, as_json: bool, recipe: bool):
         if not recorded:
             raise click.ClickException(f"{file} holds no recipe: it was not built by `geox build`")
         if comm.rank == 0:
-            import toml
+            from .toml_writer import dumps
 
-            click.echo(toml.dumps(recorded), nl=False)
+            click.echo(dumps(recorded), nl=False)
         return
     summary = summarize(geo, Path(file))
     if comm.rank == 0:
