@@ -38,7 +38,7 @@ def test_cube_summary(tmp_path):
     assert s["problems"] == []
     assert s["exterior_facets"] == 108
     assert s["untagged_exterior_facets"] == 0
-    assert set(s["fibres"]) == {"f0", "s0", "n0"}
+    assert set(s["fibers"]) == {"f0", "s0", "n0"}
     text = format_summary(s)
     assert "EPI 40: 108" in text
     assert "volume 0.001 cm³" in text
@@ -53,7 +53,7 @@ def test_mesh_only():
     s = summarize(Geometry(mesh, unit="mm"))
     assert s["backend"] is None
     assert s["facets"] == {}
-    assert s["fibres"] == {}
+    assert s["fibers"] == {}
     assert s["fields"] == {}
     format_summary(s)
     json.dumps(s)
@@ -151,8 +151,8 @@ def test_a_rank_with_no_cells():
     assert s["fields"]["celltype"]["counts"] == {"endo": 22, "epi": 21, "mid": 21}
     assert s["fields"]["activation_time"]["min"] == 130.0
     assert s["fields"]["activation_time"]["max"] == 140.0
-    assert set(s["fibres"]) == {"f0", "s0", "n0"}
-    assert s["fibres"]["f0"]["max_norm_error"] < 1e-12
+    assert set(s["fibers"]) == {"f0", "s0", "n0"}
+    assert s["fibers"]["f0"]["max_norm_error"] < 1e-12
     assert s["mesh"]["cells"] == 162
     assert s["mesh"]["vertices"] == 64
     assert abs(s["mesh"]["volume"] - 1) < 1e-12

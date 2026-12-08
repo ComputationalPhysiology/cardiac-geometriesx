@@ -125,7 +125,7 @@ def summarize(geometry: Geometry, path: Path | None = None) -> dict[str, Any]:
         "cells": _tag_counts(geometry, geometry.cfun, tdim),
         "exterior_facets": total,
         "untagged_exterior_facets": untagged,
-        "fibres": fibers,  # the key of 0.24, kept for readers of the JSON
+        "fibers": fibers,
         "fields": fields,
         "electrodes": dict(geometry.electrodes),
         "info": info,
@@ -207,8 +207,8 @@ def format_summary(summary: dict[str, Any]) -> str:
     lines.append(f"         {total} exterior facets, {tagged}")
     lines += _labelled_rows("cells", _tags(s["cells"]), per_row=4)
 
-    if s["fibres"]:
-        f = s["fibres"]
+    if s["fibers"]:
+        f = s["fibers"]
         elements = sorted({v["element"] for v in f.values()})
         err = max(v["max_norm_error"] for v in f.values())
         dots = [v["max_dot"] for v in f.values() if v["max_dot"] is not None]
