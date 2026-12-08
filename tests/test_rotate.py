@@ -182,3 +182,28 @@ def test_rotate_refuses_a_missing_base_marker(generated, src, tmp_path):
     assert isinstance(res.exception, SystemExit)
     assert "NOPE" in res.output
     assert not out.exists()
+
+
+def test_rotate_runs_again_onto_an_existing_bp(src, tmp_path):
+    """An adios2 OUT is a folder, which a second run replaces."""
+    out = comm.bcast(tmp_path, root=0) / "rot.bp"
+    _rotate(src, out)
+    assert out.is_dir()
+    _rotate(src, out)
+    new = Geometry.from_file(comm, out)
+    base = utils.compute_base_data(new.mesh, new.ffun, new.markers["BASE"][0])
+    assert base.normal @ np.array([1.0, 0.0, 0.0]) > 1 - 1e-10
+
+
+def test_rotate_refuses_a_folder_as_out(src, tmp_path):
+    folder = comm.bcast(tmp_path, root=0) / "kept"
+    if comm.rank == 0:
+        folder.mkdir()
+        (folder / "mine.txt").write_text("x")
+    comm.barrier()
+    res = CliRunner(env={"COLUMNS": "400"}).invoke(
+        app, ["rotate", str(src), str(folder), "--target-normal", "1", "0", "0"]
+    )
+    assert res.exit_code != 0
+    assert "is a folder" in res.output
+    assert (folder / "mine.txt").read_text() == "x"

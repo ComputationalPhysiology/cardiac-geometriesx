@@ -326,3 +326,13 @@ def test_refine_describes_a_field_it_cannot_carry_briefly():
     message = str(e.value)
     assert "'q'" in message and "quadrature2" in message and "--drop q" in message
     assert "array" not in message and "\n" not in message
+
+
+def test_refine_runs_again_onto_an_existing_bp(src, folder):
+    """An adios2 OUT is a folder, which a second run replaces."""
+    out = folder / "out.bp"
+    for _ in range(2):
+        res = _refine(src, out, "--levels", "1")
+        assert res.exit_code == 0, res.output
+    assert out.is_dir()
+    assert Geometry.from_file(comm, out).info["mesh_refinement"]["levels"] == 1

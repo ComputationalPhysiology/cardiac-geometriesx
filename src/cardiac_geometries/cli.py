@@ -1867,7 +1867,7 @@ def gui():
     required=True,
     type=click.Path(exists=True, dir_okay=True, readable=True),
 )
-@click.argument("dst", required=True, type=click.Path(dir_okay=False, writable=True))
+@click.argument("dst", required=True, type=click.Path(writable=True))
 @click.option(
     "--target-normal",
     required=True,
@@ -1905,12 +1905,12 @@ def rotate(
     try:
         rotate_file(
             Path(src),
-            Path(dst),
+            _output_file(dst),
             target_normal=target_normal,
             base_marker=base_marker,
             comm=comm,
         )
-    except ValueError as e:
+    except (ValueError, RuntimeError) as e:
         raise click.ClickException(str(e)) from e
     if comm.rank == 0:
         click.echo(f"Wrote {dst}")
@@ -1928,6 +1928,15 @@ def _geometry_file(file: Path | str) -> Path:
             f"{path} is a folder with no geometry.h5 or geometry.bp. If it holds a geometry "
             "in an older layout, convert it into a file with `geox convert`"
         )
+    return path
+
+
+def _output_file(file: Path | str) -> Path:
+    """`file` as the path of a geometry file to write. An existing adios2 ``.bp`` directory is
+    one, as the file is replaced; any other folder is refused, as writing would delete it."""
+    path = Path(file)
+    if path.is_dir() and path.suffix.lower() != ".bp":
+        raise click.ClickException(f"{path} is a folder; give the geometry file to write")
     return path
 
 
@@ -1997,7 +2006,7 @@ def inspect_command(file: Path, as_json: bool, recipe: bool):
 
 @click.command(name="convert", help="Convert an existing geometry into one file of format 1")
 @click.argument("source", required=True, type=click.Path(exists=True))
-@click.argument("out", required=True, type=click.Path(dir_okay=False))
+@click.argument("out", required=True, type=click.Path())
 @click.option(
     "--mapping",
     required=True,
@@ -2008,7 +2017,7 @@ def convert_command(source: Path, out: Path, mapping: Path):
     from .convert import convert
 
     try:
-        convert(Path(source), Path(out), Path(mapping), comm=MPI.COMM_WORLD)
+        convert(Path(source), _output_file(out), Path(mapping), comm=MPI.COMM_WORLD)
     except (ValueError, RuntimeError) as e:
         raise click.ClickException(str(e)) from e
     click.echo(f"Wrote {out}")
@@ -2098,7 +2107,7 @@ def fibers_command(file: Path, ldrb_file: Path | None, fiber_space: str):
 
 @click.command(name="refine", help="Refine a geometry file, carrying its tags and fields")
 @click.argument("src", required=True, type=click.Path(exists=True, dir_okay=True))
-@click.argument("dst", required=True, type=click.Path(dir_okay=False, writable=True))
+@click.argument("dst", required=True, type=click.Path(writable=True))
 @click.option("--levels", required=True, type=int, help="Number of uniform refinements (>= 1)")
 @click.option(
     "--drop",
@@ -2114,7 +2123,7 @@ def refine_command(src: Path, dst: Path, levels: int, drop: tuple[str, ...]):
     comm = MPI.COMM_WORLD
     path = _geometry_file(src)
     try:
-        refine_file(path, Path(dst), levels=levels, drop=drop, comm=comm)
+        refine_file(path, _output_file(dst), levels=levels, drop=drop, comm=comm)
     except (ValueError, RuntimeError) as e:
         raise click.ClickException(str(e)) from e
     if comm.rank == 0:
