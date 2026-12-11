@@ -1,6 +1,6 @@
 """The metadata of a geometry file, stored inside the file (format 1).
 
-A geometry file is an io4dolfinx file holding the mesh, its tags, the fibres and the fields.
+A geometry file is an io4dolfinx file holding the mesh, its tags, the fibers and the fields.
 Since format 1 it also holds one attribute group, :data:`GROUP`, with one attribute,
 :data:`KEY`: a JSON document whose top-level keys are ``format``, ``unit``, ``markers``,
 ``microstructure``, ``additional_data`` and ``info``, and, optionally, ``coordinates`` (which

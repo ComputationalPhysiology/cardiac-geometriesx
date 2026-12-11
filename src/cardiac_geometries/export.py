@@ -56,6 +56,8 @@ def export(geometry: Geometry, outdir: Path) -> list[Path]:
     - ``facets.vtu``: the tagged facets, with ``Facet tags`` as cell data (only with facet tags).
     - ``<name>.vtu``: each other Lagrange or DG function, on the grid of its own space.
     - ``<name>_points.vtu``: each quadrature function, a point cloud at the quadrature points.
+    - ``electrodes.vtu`` (the electrodes as points, with their index as point data
+      ``electrode``) and ``electrodes.json`` (name to position), only with electrodes.
     - ``markers.json``: the legend of the tags.
 
     MeshTags in ``additional_data`` are not exported, only Functions.
@@ -145,6 +147,15 @@ def export(geometry: Geometry, outdir: Path) -> list[Path]:
             grid = pv.UnstructuredGrid(ocells, otypes, ox)
             grid.point_data[name] = _values(u, len(ox))
             save(grid, f"{name}.vtu")
+
+    if geometry.electrodes:
+        points = np.array(list(geometry.electrodes.values()), dtype=float)
+        cloud = pv.PolyData(np.ascontiguousarray(points)).cast_to_unstructured_grid()
+        cloud.point_data["electrode"] = np.arange(len(points), dtype=np.int32)
+        save(cloud, "electrodes.vtu")
+        electrodes_file = outdir / "electrodes.json"
+        electrodes_file.write_text(json.dumps(geometry.electrodes))
+        written.append(electrodes_file)
 
     markers_file = outdir / "markers.json"
     markers_file.write_text(json.dumps(geometry.markers, default=utils.json_serial))

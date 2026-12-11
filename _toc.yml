@@ -22,6 +22,7 @@ parts:
     chapters:
     - file: docs/geometry_file.md
     - file: docs/coordinates.md
+    - file: docs/recipes.md
     - file: demos/convert.py
 
   - caption: Published meshes

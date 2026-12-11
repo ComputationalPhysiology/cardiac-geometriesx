@@ -68,8 +68,11 @@ def description(method: str, name: str) -> str:
     )
 
 
-def check_methods(methods: Sequence[str]) -> tuple[str, ...]:
-    """`methods` without repeats, in their order; `ValueError` for one not in :data:`METHODS`."""
+def check_methods(methods: Sequence[str] | None) -> tuple[str, ...]:
+    """`methods` without repeats, in their order (None: none); `ValueError` for one not in
+    :data:`METHODS`."""
+    if methods is None:
+        return ()
     if isinstance(methods, str):
         methods = (methods,)
     unknown = [m for m in methods if m not in METHODS]

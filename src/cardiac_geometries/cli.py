@@ -2,7 +2,6 @@ import functools
 import json
 import logging
 import math
-import warnings
 from importlib.metadata import metadata
 from pathlib import Path
 
@@ -205,17 +204,15 @@ def app():
 )
 @click.option(
     "--fiber-angle-endo",
-    default=60,
+    default=None,
     type=float,
-    help="Angle for the endocardium",
-    show_default=True,
+    help="Angle for the endocardium  [default: 60]",
 )
 @click.option(
     "--fiber-angle-epi",
-    default=-60,
+    default=None,
     type=float,
-    help="Angle for the epicardium",
-    show_default=True,
+    help="Angle for the epicardium  [default: -60]",
 )
 @click.option(
     "--fiber-space",
@@ -233,11 +230,9 @@ def app():
     show_default=True,
 )
 @click.option(
-    "--create-fibers",
-    default=False,
-    is_flag=True,
-    help="If True create rule-based fibers",
-    show_default=True,
+    "--create-fibers/--no-create-fibers",
+    default=None,
+    help="Create rule-based fibers  [default: no, yes with --ldrb]",
 )
 @click.option(
     "--ghost-mode",
@@ -314,6 +309,25 @@ def app():
     ),
 )
 @coordinates_option
+@click.option(
+    "--scale",
+    default=1.0,
+    type=float,
+    help="Multiply all coordinates by this factor, after the regions and the fibers",
+    show_default=True,
+)
+@unit_option()
+@click.option(
+    "--ldrb",
+    "ldrb",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help=(
+        "TOML file with the angles of fenicsx-ldrb (alpha_endo_lv, ..., beta_epi_sept, in "
+        "degrees). Creates fibers with the ldrb method; not with --no-create-fibers, "
+        "--fiber-angle-endo, --fiber-angle-epi or --fiber-method doste"
+    ),
+)
 @io_backend_option
 @export_option
 def ukb(
@@ -323,11 +337,11 @@ def ukb(
     case: str = "ED",
     char_length_max: float = 2.0,
     char_length_min: float = 2.0,
-    fiber_angle_endo: float = 60,
-    fiber_angle_epi: float = -60,
+    fiber_angle_endo: float | None = None,
+    fiber_angle_epi: float | None = None,
     fiber_space: str = "P_1",
     clipped: bool = False,
-    create_fibers: bool = True,
+    create_fibers: bool | None = None,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     geometry: str = "biv",
     fiber_method: str | None = None,
@@ -339,34 +353,51 @@ def ukb(
     io_backend: str = DEFAULT_IO_BACKEND,
     score: tuple[float, ...] = (),
     coordinates: tuple[str, ...] = (),
+    scale: float = 1.0,
+    unit: str | None = None,
+    ldrb: Path | None = None,
 ):
+    fiber_angles = None
+    if create_fibers is None:
+        # --ldrb implies --create-fibers; an explicit --no-create-fibers is refused with it
+        create_fibers = ldrb is not None
     outdir = Path(outdir)
-    outdir.mkdir(exist_ok=True)
+    try:
+        if ldrb is not None:
+            from .fibers.angles import load_ldrb_angles
 
-    mesh.ukb(
-        outdir=outdir,
-        mode=mode,
-        std=std,
-        case=case,
-        char_length_max=char_length_max,
-        char_length_min=char_length_min,
-        fiber_angle_endo=fiber_angle_endo,
-        fiber_angle_epi=fiber_angle_epi,
-        fiber_space=fiber_space,
-        clipped=clipped,
-        create_fibers=create_fibers,
-        ghost_mode=ghost_mode,
-        geometry=geometry,
-        fiber_method=fiber_method,
-        order=order,
-        refine=refine,
-        io_backend=io_backend,
-        aha=aha,
-        rv_regions=rv_regions,
-        rv_septum_fraction=rv_septum_fraction,
-        score=list(score) or None,
-        coordinates=coordinates,
-    )
+            fiber_angles = load_ldrb_angles(ldrb)
+        outdir.mkdir(exist_ok=True)
+
+        mesh.ukb(
+            outdir=outdir,
+            mode=mode,
+            std=std,
+            case=case,
+            char_length_max=char_length_max,
+            char_length_min=char_length_min,
+            fiber_angle_endo=fiber_angle_endo,
+            fiber_angle_epi=fiber_angle_epi,
+            fiber_space=fiber_space,
+            clipped=clipped,
+            create_fibers=create_fibers,
+            ghost_mode=ghost_mode,
+            geometry=geometry,
+            fiber_method=fiber_method,
+            order=order,
+            refine=refine,
+            io_backend=io_backend,
+            aha=aha,
+            rv_regions=rv_regions,
+            rv_septum_fraction=rv_septum_fraction,
+            score=list(score) or None,
+            scale=scale,
+            unit=unit,
+            fiber_angles=fiber_angles,
+            coordinates=coordinates,
+        )
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
 
 
 @click.command(
@@ -1871,30 +1902,13 @@ def gui():
     sp.run(["streamlit", "run", gui_path.as_posix()])
 
 
-@click.command(help="Rotate a mesh to align with a target normal")
+@click.command(help="Rotate a geometry so that its base normal aligns with a target normal")
 @click.argument(
-    "folder",
+    "src",
     required=True,
-    type=click.Path(
-        file_okay=False,
-        dir_okay=True,
-        writable=True,
-        readable=True,
-        resolve_path=True,
-    ),
+    type=click.Path(exists=True, dir_okay=True, readable=True),
 )
-@click.option(
-    "-o",
-    "--outdir",
-    required=True,
-    type=click.Path(
-        file_okay=False,
-        dir_okay=True,
-        writable=True,
-        readable=True,
-        resolve_path=True,
-    ),
-)
+@click.argument("dst", required=True, type=click.Path(writable=True))
 @click.option(
     "--target-normal",
     required=True,
@@ -1916,46 +1930,31 @@ def gui():
     help="Enable verbose output",
     show_default=True,
 )
-@click.option(
-    "--ghost-mode",
-    default=dolfinx.mesh.GhostMode.none,
-    type=click.Choice(
-        dolfinx.mesh.GhostMode,
-        case_sensitive=False,
-    ),
-    help="Ghost mode for the mesh",
-    show_default=True,
-)
-@io_backend_option
 def rotate(
-    folder: Path,
-    outdir: Path,
+    src: Path,
+    dst: Path,
     target_normal: list[float],
     base_marker: str = "BASE",
     verbose: bool = False,
-    ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
-    io_backend: str = DEFAULT_IO_BACKEND,
 ):
-    from .geometry import Geometry
+    """Rotate the geometry in SRC (a geometry file, or a folder holding one) and write it to
+    the file DST, whose suffix (.h5 or .bp) picks the backend."""
+    from .steps import rotate_file
 
     init_logging(verbose=verbose)
     comm = MPI.COMM_WORLD
-
-    path = find_geometry_file(folder)
-    if path is not None:
-        geo = Geometry.from_file(comm=comm, path=path, ghost_mode=ghost_mode)
-    else:
-        # an old folder: mesh.xdmf and the microstructure files
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            geo = Geometry.from_folder(comm=comm, folder=Path(folder), ghost_mode=ghost_mode)
-    rotated = geo.rotate(target_normal=target_normal, base_marker=base_marker)
-    outdir = Path(outdir)
-    outdir.mkdir(parents=True, exist_ok=True)
-    rotated.save(geometry_path(outdir, io_backend), backend=io_backend)
+    try:
+        rotate_file(
+            Path(src),
+            _output_file(dst),
+            target_normal=target_normal,
+            base_marker=base_marker,
+            comm=comm,
+        )
+    except (ValueError, RuntimeError) as e:
+        raise click.ClickException(str(e)) from e
     if comm.rank == 0:
-        (outdir / "markers.json").write_text(json.dumps(rotated.markers, indent=4))
-        (outdir / "info.json").write_text(json.dumps(rotated.info, indent=4))
+        click.echo(f"Wrote {dst}")
 
 
 def _geometry_file(file: Path | str) -> Path:
@@ -1970,6 +1969,15 @@ def _geometry_file(file: Path | str) -> Path:
             f"{path} is a folder with no geometry.h5 or geometry.bp. If it holds a geometry "
             "in an older layout, convert it into a file with `geox convert`"
         )
+    return path
+
+
+def _output_file(file: Path | str) -> Path:
+    """`file` as the path of a geometry file to write. An existing adios2 ``.bp`` directory is
+    one, as the file is replaced; any other folder is refused, as writing would delete it."""
+    path = Path(file)
+    if path.is_dir() and path.suffix.lower() != ".bp":
+        raise click.ClickException(f"{path} is a folder; give the geometry file to write")
     return path
 
 
@@ -2012,12 +2020,26 @@ def check_command(file: Path):
 @click.command(name="inspect", help="Print what a geometry file holds")
 @click.argument("file", required=True, type=click.Path(exists=True, dir_okay=True))
 @click.option("--json", "as_json", is_flag=True, help="Print the summary as JSON")
-def inspect_command(file: Path, as_json: bool):
+@click.option(
+    "--recipe",
+    is_flag=True,
+    help="Print the file's recorded recipe as TOML, which `geox build` builds again",
+)
+def inspect_command(file: Path, as_json: bool, recipe: bool):
     from .summary import format_summary, summarize
 
     comm = MPI.COMM_WORLD
     file = _geometry_file(file)
     geo = _read_geometry(comm, file)
+    if recipe:
+        recorded = (geo.info or {}).get("recipe")
+        if not recorded:
+            raise click.ClickException(f"{file} holds no recipe: it was not built by `geox build`")
+        if comm.rank == 0:
+            import toml
+
+            click.echo(toml.dumps(recorded), nl=False)
+        return
     summary = summarize(geo, Path(file))
     if comm.rank == 0:
         click.echo(json.dumps(summary, default=str) if as_json else format_summary(summary))
@@ -2025,7 +2047,7 @@ def inspect_command(file: Path, as_json: bool):
 
 @click.command(name="convert", help="Convert an existing geometry into one file of format 1")
 @click.argument("source", required=True, type=click.Path(exists=True))
-@click.argument("out", required=True, type=click.Path(dir_okay=False))
+@click.argument("out", required=True, type=click.Path())
 @click.option(
     "--mapping",
     required=True,
@@ -2036,7 +2058,7 @@ def convert_command(source: Path, out: Path, mapping: Path):
     from .convert import convert
 
     try:
-        convert(Path(source), Path(out), Path(mapping), comm=MPI.COMM_WORLD)
+        convert(Path(source), _output_file(out), Path(mapping), comm=MPI.COMM_WORLD)
     except (ValueError, RuntimeError) as e:
         raise click.ClickException(str(e)) from e
     click.echo(f"Wrote {out}")
@@ -2080,33 +2102,99 @@ def export_command(file: Path, outdir: Path | None):
     help="Function space of the field",
 )
 def celltype_command(file: Path, endo: float, epi: float, space: str):
-    from .celltype import add_celltype
+    from .steps import celltype_file
 
     comm = MPI.COMM_WORLD
     path = _geometry_file(file)
-    geo = _read_geometry(comm, path)
-    if geo.file_format == 0:
-        # It has no unit, and the JSON files beside it would be left describing a format-1 file
-        raise click.ClickException(
-            f"{path} is a geometry file of format 0. Convert it into format 1 with "
-            "`geox convert` first, and run celltype on the result"
-        )
     try:
-        add_celltype(geo, endo=endo, epi=epi, space=space)
-    except ValueError as e:
-        raise click.ClickException(str(e)) from e
-    try:
-        geo.save_replacing(path)
-    except RuntimeError as e:
+        celltype_file(path, endo=endo, epi=epi, space=space, comm=comm)
+    except (ValueError, RuntimeError) as e:
         raise click.ClickException(str(e)) from e
     if comm.rank == 0:
         click.echo(f"Wrote celltype to {file}")
 
 
+@click.command(name="fibers", help="Compute LDRB fibers into a geometry file")
+@click.argument("file", required=True, type=click.Path(exists=True, dir_okay=True))
+@click.option(
+    "--ldrb",
+    "ldrb_file",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False),
+    help="TOML file with the LDRB angles (fenicsx-ldrb's defaults when not given)",
+)
+@click.option(
+    "--fiber-space",
+    default="P_1",
+    show_default=True,
+    help="Function space of the fibers, e.g. P_1, DG_0 or Quadrature_2",
+)
+def fibers_command(file: Path, ldrb_file: Path | None, fiber_space: str):
+    from .fibers import check_fiber_space
+    from .fibers.angles import load_ldrb_angles
+    from .steps import fibers_file
+
+    comm = MPI.COMM_WORLD
+    path = _geometry_file(file)
+    try:
+        check_fiber_space(fiber_space, "--fiber-space")
+        angles = load_ldrb_angles(Path(ldrb_file)) if ldrb_file is not None else None
+        fibers_file(path, angles=angles, space=fiber_space, comm=comm)
+    except (ValueError, RuntimeError) as e:
+        raise click.ClickException(str(e)) from e
+    if comm.rank == 0:
+        click.echo(f"Wrote fibers to {file}")
+
+
+@click.command(name="refine", help="Refine a geometry file, carrying its tags and fields")
+@click.argument("src", required=True, type=click.Path(exists=True, dir_okay=True))
+@click.argument("dst", required=True, type=click.Path(writable=True))
+@click.option("--levels", required=True, type=int, help="Number of uniform refinements (>= 1)")
+@click.option(
+    "--drop",
+    "drop",
+    multiple=True,
+    help="Name of a field to leave out (repeatable). A categorical P1 field must be dropped",
+)
+def refine_command(src: Path, dst: Path, levels: int, drop: tuple[str, ...]):
+    """Refine SRC and write it to the file DST. The cell and facet tags, and P1 and DG0
+    fields, are carried; the fibers are not (run `geox fibers` on DST)."""
+    from .steps import refine_file
+
+    comm = MPI.COMM_WORLD
+    path = _geometry_file(src)
+    try:
+        refine_file(path, _output_file(dst), levels=levels, drop=drop, comm=comm)
+    except (ValueError, RuntimeError) as e:
+        raise click.ClickException(str(e)) from e
+    if comm.rank == 0:
+        click.echo(f"Wrote {dst}")
+
+
+@click.command(name="build", help="Build a geometry file from a recipe")
+@click.argument("recipe", required=True, type=click.Path(exists=True, dir_okay=False))
+@click.argument("out", required=True, type=click.Path())
+def build_command(recipe: Path, out: Path):
+    """Build the geometry file OUT (its suffix, .h5 or .bp, picks the backend) from the TOML
+    recipe RECIPE: a [generator] or a [source], then any of [rotate], [refine], [fibers] and
+    [celltype], run in that order. Relative paths in the recipe are read from its folder."""
+    from .recipe import build
+
+    comm = MPI.COMM_WORLD
+    try:
+        build(Path(recipe), Path(out), comm=comm)
+    except (ValueError, FileNotFoundError, RuntimeError) as e:
+        raise click.ClickException(str(e)) from e
+    if comm.rank == 0:
+        click.echo(f"Wrote {out}")
+
+
+app.add_command(build_command)
 app.add_command(check_command)
 app.add_command(celltype_command)
 app.add_command(convert_command)
 app.add_command(export_command)
+app.add_command(fibers_command)
 app.add_command(inspect_command)
 app.add_command(lv_ellipsoid)
 app.add_command(lv_ellipsoid_2D)
@@ -2121,3 +2209,4 @@ app.add_command(cylinder_elliptical)
 app.add_command(cylinder_racetrack)
 app.add_command(cylinder_D_shaped)
 app.add_command(rotate)
+app.add_command(refine_command)

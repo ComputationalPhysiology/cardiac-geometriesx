@@ -1,7 +1,7 @@
 # Coordinates
 
 A generator can compute ventricular coordinates for the mesh it makes and save them in the
-geometry file, so that a simulation can place regions, fibres or measurements by position in
+geometry file, so that a simulation can place regions, fibers or measurements by position in
 the heart rather than by position in space. The coordinates come from
 [cardiac-coordinates](https://github.com/ComputationalPhysiology/cardiac-coordinates); cardiac-geometriesx calls
 it on the mesh it has just made and keeps the result on that mesh, the one you simulate on. It is an optional
@@ -94,7 +94,7 @@ raises it.
 
 The closed UKB geometries (`biv-closed`, `lv-closed`) mesh the cavities too, as `LV_CAVITY` and
 `RV_CAVITY`, with the myocardium marked `Wall`. The coordinates are computed on the wall only
-and copied onto the full mesh cell by cell, as the fibres are. A vertex of the wall, including
+and copied onto the full mesh cell by cell, as the fibers are. A vertex of the wall, including
 one on the endocardium, has its coordinates; **a vertex strictly inside a cavity has 0** in
 every field. Read the fields on the wall cells only (`geo.cfun.find(geo.markers["Wall"][0])`).
 
@@ -113,22 +113,22 @@ u = transfer_to_parent(u_wall, V, parent_cells)  # V on geo.mesh, the same eleme
 `cardiac_geometries.coordinates.compute_coordinates` returns, besides the full-mesh fields,
 the package's result objects, which on a closed geometry are on such a wall submesh.
 
-## With fibres
+## With fibers
 
-The rule-based fibres (fenicsx-ldrb's methods of Bayer et al. and Doste et al.) and Cobiveco
+The rule-based fibers (fenicsx-ldrb's methods of Bayer et al. and Doste et al.) and Cobiveco
 solve some of the same Laplace problems, so with `create_fibers=True` and `"cobiveco"` requested
 (`ukb`, `biv_ellipsoid`, `from_volume`) they are solved once: the Cobiveco computation also
-solves the fibre method's problems (`fiber_methods=("bayer",)` for `fiber_method="ldrb"`,
-`("doste",)` for `"doste"`), on the same mesh as the fibres (the wall of a closed geometry), and
-the fibres take them from its result. The fibres equal those you get without coordinates, up to
+solves the fiber method's problems (`fiber_methods=("bayer",)` for `fiber_method="ldrb"`,
+`("doste",)` for `"doste"`), on the same mesh as the fibers (the wall of a closed geometry), and
+the fibers take them from its result. The fibers equal those you get without coordinates, up to
 the solver's round-off. Doste's problems need CobivecoX (the four valve planes); where the
-package computes plain Cobiveco, the fibres solve their own, without an error or a warning.
+package computes plain Cobiveco, the fibers solve their own, without an error or a warning.
 Options given to Cobiveco in `coordinates_options` (other markers, `petsc_options`) then apply
-to the fibres' Laplace problems too, and `from_volume`'s `petsc_options` do not (fenicsx-ldrb
-warns). UVC and the analytic fibres of `lv_ellipsoid` keep their own solves.
+to the fibers' Laplace problems too, and `from_volume`'s `petsc_options` do not (fenicsx-ldrb
+warns). UVC and the analytic fibers of `lv_ellipsoid` keep their own solves.
 
 With a fenicsx-ldrb that does not take `coordinates` yet (0.5.0 and earlier), the Cobiveco
-computation leaves the fibre problems out and the fibres solve their own, as before (logged).
+computation leaves the fiber problems out and the fibers solve their own, as before (logged).
 
 ## In the geometry file
 

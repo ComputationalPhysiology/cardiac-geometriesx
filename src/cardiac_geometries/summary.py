@@ -83,7 +83,7 @@ def summarize(geometry: Geometry, path: Path | None = None) -> dict[str, Any]:
     lo = np.min(comm.allgather(lo_local.tolist()), axis=0).tolist()
     hi = np.max(comm.allgather(hi_local.tolist()), axis=0).tolist()
 
-    fibres: dict[str, Any] = {}
+    fibers: dict[str, Any] = {}
     arrays = {n: getattr(geometry, n) for n in FIBER_NAMES}
     arrays = {n: u for n, u in arrays.items() if u is not None}
     owned = {n: _check._owned(u) for n, u in arrays.items()}
@@ -95,7 +95,7 @@ def summarize(geometry: Geometry, path: Path | None = None) -> dict[str, Any]:
             for m in other
             if owned[n].shape == owned[m].shape
         ]
-        fibres[n] = {
+        fibers[n] = {
             "element": _check.describe_data(arrays[n]),
             "max_norm_error": _check.max_norm_error(comm, owned[n]),
             "max_dot": max(dots) if dots else None,
@@ -132,8 +132,9 @@ def summarize(geometry: Geometry, path: Path | None = None) -> dict[str, Any]:
         "cells": _tag_counts(geometry, geometry.cfun, tdim),
         "exterior_facets": total,
         "untagged_exterior_facets": untagged,
-        "fibres": fibres,
+        "fibers": fibers,
         "fields": fields,
+        "electrodes": dict(geometry.electrodes),
         "info": info,
         "problems": [
             {"code": p.code, "severity": p.severity, "message": p.message}
@@ -160,6 +161,23 @@ def _labelled_rows(label: str, cells: list[str], per_row: int = 4) -> list[str]:
         head = label if i == 0 else ""
         lines.append(f"{head:<8} " + "   ".join(cells[i : i + per_row]))
     return lines
+
+
+def _recipe_steps(recipe: dict[str, Any]) -> list[str]:
+    """One short phrase per table of a recorded recipe, in its order."""
+    steps = []
+    for table, values in recipe.items():
+        if table == "generator":
+            steps.append(f"generator {values.get('type', '')}".rstrip())
+        elif table == "source":
+            steps.append(f"source {values.get('file', '')}".rstrip())
+        elif table == "refine":
+            steps.append(f"refine {values.get('levels', '')}".rstrip())
+        elif table == "fibers":
+            steps.append(f"fibers {values.get('method', '')} {values.get('space', '')}".rstrip())
+        else:
+            steps.append(table)
+    return steps
 
 
 def format_summary(summary: dict[str, Any]) -> str:
@@ -196,17 +214,17 @@ def format_summary(summary: dict[str, Any]) -> str:
     lines.append(f"         {total} exterior facets, {tagged}")
     lines += _labelled_rows("cells", _tags(s["cells"]), per_row=4)
 
-    if s["fibres"]:
-        f = s["fibres"]
+    if s["fibers"]:
+        f = s["fibers"]
         elements = sorted({v["element"] for v in f.values()})
         err = max(v["max_norm_error"] for v in f.values())
         dots = [v["max_dot"] for v in f.values() if v["max_dot"] is not None]
         text = f"{', '.join(f)} on {' and '.join(elements)}: |f| - 1 at most {err:.1e}"
         if dots:
             text += f", dot product at most {max(dots):.1e}"
-        lines.append(f"fibres   {text}")
+        lines.append(f"fibers   {text}")
     else:
-        lines.append("fibres   none")
+        lines.append("fibers   none")
 
     if s["fields"]:
         for i, (name, fld) in enumerate(s["fields"].items()):
@@ -221,6 +239,18 @@ def format_summary(summary: dict[str, Any]) -> str:
             lines.append(f"{'fields' if i == 0 else '':<8} {label:<26}{what}")
     else:
         lines.append("fields   none")
+
+    if s.get("electrodes"):
+        lines.append("electrodes " + ", ".join(s["electrodes"]))
+
+    recipe = s["info"].get("recipe")
+    if isinstance(recipe, dict):
+        lines.append("recipe   " + ", ".join(_recipe_steps(recipe)))
+        inputs = s["info"].get("inputs")
+        if inputs:
+            lines.append(
+                "inputs   " + ", ".join(f"{path} {digest[:12]}" for path, digest in inputs.items())
+            )
 
     scalars = {
         k: v

@@ -4,6 +4,7 @@ API Reference
 .. automodule:: cardiac_geometries
     :members:
     :inherited-members:
+    :no-index:
 
 
 
@@ -81,5 +82,30 @@ API Reference
 
 
 .. automodule:: cardiac_geometries.export
+    :members:
+    :inherited-members:
+
+
+.. automodule:: cardiac_geometries.recipe
+    :members:
+    :inherited-members:
+
+
+.. automodule:: cardiac_geometries.refine
+    :members:
+    :inherited-members:
+
+
+.. automodule:: cardiac_geometries.steps
+    :members:
+    :inherited-members:
+
+
+.. automodule:: cardiac_geometries.electrodes
+    :members:
+    :inherited-members:
+
+
+.. automodule:: cardiac_geometries.fibers.angles
     :members:
     :inherited-members:

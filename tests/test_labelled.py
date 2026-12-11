@@ -415,7 +415,7 @@ def test_from_volume_passes_petsc_options(shell, tmp_path):
         )
 
 
-# --- cell regions, fibres and fields from the volume's own data (Task 9) ---
+# --- cell regions, fibers and fields from the volume's own data (Task 9) ---
 
 
 def tissue_counts(volume):
@@ -459,7 +459,7 @@ def geo_path(tmp_path):
     return MPI.COMM_WORLD.bcast(tmp_path, root=0) / "geometry.h5"
 
 
-def test_from_volume_reads_fibres(shell, tmp_path):
+def test_from_volume_reads_fibers(shell, tmp_path):
     from cardiac_geometries.check import check, has_errors
 
     volume, surfaces, _ = shell
@@ -468,7 +468,7 @@ def test_from_volume_reads_fibres(shell, tmp_path):
         volume,
         surfaces=surfaces,
         unit="mm",
-        fibers={"f0": "fibre_dir", "s0": "sheet_dir"},
+        fibers={"f0": "fiber_dir", "s0": "sheet_dir"},
     )
     for name, axis in (("f0", 0), ("s0", 1)):
         u = getattr(geo, name)
@@ -486,7 +486,7 @@ def test_from_volume_reads_fibres(shell, tmp_path):
     assert reread.f0 is not None and reread.s0 is not None
 
 
-def test_from_volume_fibres_as_point_data_stay_p1(shell, tmp_path):
+def test_from_volume_fibers_as_point_data_stay_p1(shell, tmp_path):
     import pyvista
 
     volume, surfaces, _ = shell
@@ -548,10 +548,10 @@ def test_from_volume_data_survives_scale(shell, tmp_path):
     [
         ({"cell_tags": "tissue", "cell_names": {1: "LV_WALL"}}, "no name for the tag"),
         ({"cell_tags": "tissue"}, "no name for the tag"),
-        ({"fibers": {"f0": "fibre_dir"}, "create_fibers": True}, "create_fibers"),
+        ({"fibers": {"f0": "fiber_dir"}, "create_fibers": True}, "create_fibers"),
         ({"cell_tags": "nonesuch", "cell_names": {1: "A"}}, "nonesuch"),
         ({"fields": {"h": {"array": "height"}}}, "field 'h' needs one of"),
-        ({"fibers": {"q0": "fibre_dir"}}, "fibers has 'q0'"),
+        ({"fibers": {"q0": "fiber_dir"}}, "fibers has 'q0'"),
         ({"fibers": {"f0": "height"}}, "fibers\\[f0\\].*shape.*3 components"),
         ({"fibers": {"f0": "tissue"}}, "fibers\\[f0\\].*shape.*3 components"),
     ],
@@ -572,7 +572,7 @@ def test_from_volume_refuses_non_integer_tags(shell, tmp_path):
             volume,
             surfaces=surfaces,
             unit="mm",
-            cell_tags="fibre_dir",
+            cell_tags="fiber_dir",
             cell_names={1: "A"},
         )
 
@@ -584,7 +584,7 @@ def test_cli_from_volume_data_file(shell, tmp_path):
         (path / "data.toml").write_text(
             'cell_tags = "tissue"\n'
             '[cells]\n1 = "LV_WALL"\n2 = "RV_WALL"\n'
-            '[fibers]\nf0 = "fibre_dir"\ns0 = "sheet_dir"\n'
+            '[fibers]\nf0 = "fiber_dir"\ns0 = "sheet_dir"\n'
             '[fields.height]\narray = "height"\nunit = "mm"\n'
         )
     MPI.COMM_WORLD.barrier()

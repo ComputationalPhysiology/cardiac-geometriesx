@@ -22,7 +22,7 @@ geo = cardiac_geometries.mesh.lv_ellipsoid(outdir="lv-mesh", create_fibers=True,
 
 The geometry is saved with [`io4dolfinx`](https://github.com/jorgensd/io4dolfinx) to `geometry.h5` using the `h5py` backend. Pass `--io-backend adios2` (or `io_backend="adios2"` in the python API) to instead write `geometry.bp` using the `adios2` backend. `Geometry.from_file` reads either file.
 
-The file is self-describing: it holds the mesh, the tags, the fibers and the fields, and records the unit, the names of the tags and what each field means. Geometries made before this (an io4dolfinx file with JSON files beside it) still load, and `geox convert` turns them into one file. The standard is described in the [documentation](https://computationalphysiology.github.io/cardiac-geometriesx/docs/geometry_file.html). Five commands work on the file:
+The file is self-describing: it holds the mesh, the tags, the fibers and the fields, and records the unit, the names of the tags and what each field means. Geometries made before this (an io4dolfinx file with JSON files beside it) still load, and `geox convert` turns them into one file. The standard is described in the [documentation](https://computationalphysiology.github.io/cardiac-geometriesx/docs/geometry_file.html). These commands work on the file:
 
 ```
 geox convert OLD_FOLDER new.h5 --mapping mapping.toml   # an old geometry into one file of the standard
@@ -30,7 +30,13 @@ geox celltype geometry.h5                               # compute the transmural
 geox inspect geometry.h5                                # print what the file holds, then check it
 geox check geometry.h5                                  # check it against the standard, exit 1 on an error
 geox export geometry.h5                                 # write VTU files for ParaView
+geox rotate geometry.h5 rotated.h5 --target-normal 1 0 0  # align the base normal with a target
+geox refine geometry.h5 fine.h5 --levels 1 --drop celltype  # refine, carrying the tags and fields
+geox fibers geometry.h5 --ldrb ldrb.toml                # compute LDRB fibers into the file
+geox build recipe.toml geometry.h5                      # build a file from a recipe
 ```
+
+A recipe is a TOML file that describes how a file is built, from a generator or an existing file through rotate, refine, fibers and cell types; see [Geometry recipes](https://computationalphysiology.github.io/cardiac-geometriesx/docs/recipes.html).
 
 The generators write ParaView files into `OUTDIR/viz/` too (pass `--no-export` to skip it).
 

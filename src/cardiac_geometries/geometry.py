@@ -3,6 +3,7 @@ import logging
 import os
 import shutil
 import warnings
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib.metadata import version
 from pathlib import Path
@@ -12,6 +13,7 @@ from mpi4py import MPI
 
 import dolfinx
 import io4dolfinx
+import numpy as np
 import ufl
 
 from . import utils
@@ -185,13 +187,15 @@ def save_geometry(
     unit: str | None = None,
     additional_data_info: dict[str, dict[str, Any]] | None = None,
     coordinates: dict[str, dict[str, dolfinx.fem.Function]] | None = None,
+    electrodes: Mapping[str, Sequence[float]] | None = None,
 ) -> None:
     """Save a geometry to `path` as one io4dolfinx file of format 1.
 
-    The file holds the mesh, the tags, the fibres, `additional_data` and, written last, the
-    metadata (:mod:`cardiac_geometries.metadata`): `markers`, the fibres' elements, the type and
+    The file holds the mesh, the tags, the fibers, `additional_data` and, written last, the
+    metadata (:mod:`cardiac_geometries.metadata`): `markers`, the fibers' elements, the type and
     element of each entry of `additional_data` with its `additional_data_info`, `info`, `unit`
-    and the format. Nothing is written beside the file. The metadata's copy of `info` records
+    and the format, and `electrodes` (name to ``[x, y, z]`` in `unit`) when there are any.
+    Nothing is written beside the file. The metadata's copy of `info` records
     the version of cardiac-geometriesx that wrote the file as ``cardiac_geometry_version``,
     replacing any earlier value; `info` itself is not changed.
 
@@ -219,13 +223,14 @@ def save_geometry(
         additional_data, additional_data_info, coordinates
     )
 
-    if comm.rank == 0:
-        _remove_path(path)
-        # The JSON files of the stem belong to a format-0 file of the other backend, if any
-        if not _other_backend_files(path):
-            for sidecar in (markers_path, info_path, microstructure_path, additional_data_path):
-                _remove_path(sidecar(path))
-    comm.barrier()
+    # A failure here on rank 0 is raised on every rank, which would otherwise wait for it
+    with utils.on_rank0(comm) as active:
+        if active:
+            _remove_path(path)
+            # The JSON files of the stem belong to a format-0 file of the other backend, if any
+            if not _other_backend_files(path):
+                for sidecar in (markers_path, info_path, microstructure_path, additional_data_path):
+                    _remove_path(sidecar(path))
 
     io4dolfinx.write_mesh(mesh=mesh, filename=path, backend=backend)
     for tags, meshtag_name in (
@@ -280,12 +285,18 @@ def save_geometry(
             attributes.setdefault(key, value)
         additional_data_attributes[name] = attributes
 
+    electrode_entry = (
+        {"electrodes": {n: [float(v) for v in p] for n, p in electrodes.items()}}
+        if electrodes
+        else {}
+    )
     document: dict[str, Any] = {
         "format": FORMAT,
         "unit": unit,
         "markers": markers or {},
         "microstructure": microstructure,
         "additional_data": additional_data_attributes,
+        **electrode_entry,
         # The version that wrote the file, which a reader of a later format names
         "info": {**(info or {}), "cardiac_geometry_version": version("cardiac-geometriesx")},
     }
@@ -348,6 +359,39 @@ def _split_coordinates(
     return coordinates
 
 
+def _rotate_additional_data(
+    additional_data: Mapping[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function],
+    R: np.ndarray,
+) -> tuple[dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function], list[str]]:
+    """The entries of `additional_data` that a rotation by `R` carries, those of vectors and
+    tensors rotated in place, and the names of those it drops (:meth:`Geometry.rotate`)."""
+    carried: dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function] = {}
+    dropped: list[str] = []
+    for name, data in additional_data.items():
+        if isinstance(data, dolfinx.mesh.MeshTags):
+            carried[name] = data  # tags are of the topology, which a rotation keeps
+            continue
+        if not isinstance(data, dolfinx.fem.Function):
+            dropped.append(name)
+            continue
+        shape = tuple(data.function_space.value_shape)
+        # A blocked space holds a value at each point, which rotates as the value does
+        blocked = data.function_space.dofmap.bs == int(np.prod(shape, dtype=int))
+        if shape == ():
+            carried[name] = data
+        elif blocked and shape == (3,):
+            vectors = data.x.array.reshape(-1, 3)
+            data.x.array[:] = (vectors @ R.T).ravel()
+            carried[name] = data
+        elif blocked and shape == (3, 3):
+            tensors = data.x.array.reshape(-1, 3, 3)
+            data.x.array[:] = (R @ tensors @ R.T).ravel()
+            carried[name] = data
+        else:
+            dropped.append(name)
+    return carried, dropped
+
+
 @dataclass
 class Geometry:
     mesh: dolfinx.mesh.Mesh
@@ -375,6 +419,8 @@ class Geometry:
     #: P1 Functions on `mesh`. Empty when none were computed or saved. See
     #: :mod:`cardiac_geometries.coordinates`.
     coordinates: dict[str, dict[str, dolfinx.fem.Function]] = field(default_factory=dict)
+    #: Electrode positions, name to ``[x, y, z]`` in `unit`.
+    electrodes: dict[str, list[float]] = field(default_factory=dict)
 
     def save(self, path: str | Path, backend: str | None = None) -> None:
         """Save the geometry to one file using io4dolfinx (:func:`save_geometry`).
@@ -408,6 +454,7 @@ class Geometry:
             unit=self.unit,
             additional_data_info=self.additional_data_info,
             coordinates=self.coordinates,
+            electrodes=self.electrodes,
         )
 
     def save_replacing(self, path: str | Path) -> None:
@@ -682,6 +729,7 @@ class Geometry:
             microstructure = _read_json(microstructure_path(path), comm)
             additional_data_attributes = _read_json(additional_data_path(path), comm)
             coordinates_listed: dict[str, list[str]] = {}
+            electrodes: dict[str, list[float]] = {}
         else:
             file_format = document["format"]
             if file_format > FORMAT:
@@ -704,6 +752,7 @@ class Geometry:
             additional_data_attributes = document["additional_data"]
             # Absent in a file without coordinates, and in the files of 0.24.0
             coordinates_listed = document.get("coordinates", {})
+            electrodes = document.get("electrodes", {})
 
         mesh = io4dolfinx.read_mesh(
             comm=comm,
@@ -737,7 +786,7 @@ class Geometry:
             except KeyError:
                 if file_format >= 1:
                     raise KeyError(
-                        f"{path} lists the fibre {name!r} in its metadata, but holds no "
+                        f"{path} lists the fiber {name!r} in its metadata, but holds no "
                         "such function: the file is corrupt"
                     ) from None
                 continue
@@ -765,6 +814,7 @@ class Geometry:
             additional_data_info=additional_data_info,
             file_format=file_format,
             coordinates=coordinates,
+            electrodes=electrodes,
         )
 
     @classmethod
@@ -897,6 +947,17 @@ class Geometry:
     def rotate(self, target_normal, base_marker):
         """Rotate the geometry so that the base normal aligns with the target normal.
 
+        The base normal is that of the plane through the base facets, pointing **into the
+        heart**, from the base's centroid towards the mesh's
+        (:func:`~cardiac_geometries.utils.compute_base_data`). So after rotating to ``(1, 0,
+        0)`` the heart lies on the +x side of its base, on any number of ranks. The mesh is
+        moved in place, and the fibers and electrodes are rotated with it; the rotation matrix
+        is recorded as ``info["rotation_matrix"]``. Of `additional_data`, the tags and scalar
+        fields are carried as they are, and a field of 3-vectors (a direction, say) or of 3 x 3
+        tensors at points (a Lagrange or quadrature space) is rotated in place, as ``R v`` or
+        ``R A R^T``; any other field is dropped with a warning. Collective: every rank must
+        call it.
+
         Parameters
         ----------
         target_normal : np.ndarray
@@ -907,15 +968,20 @@ class Geometry:
         Returns
         -------
         Geometry
-            The rotated Geometry object. Only returned if inplace is False.
+            The rotated Geometry object.
+
+        Raises
+        ------
+        ValueError
+            If `base_marker` is not one of the geometry's markers.
         """
         from . import utils
 
-        msg = (
-            f"Base marker '{base_marker}' not found in markers. "
-            f"Available markers: {list(self.markers.keys())}"
-        )
-        assert base_marker in self.markers, msg
+        if base_marker not in self.markers:
+            raise ValueError(
+                f"Base marker '{base_marker}' not found in markers. "
+                f"Available markers: {list(self.markers.keys())}"
+            )
 
         fields = [f for f in (self.f0, self.s0, self.n0) if f is not None]
         mesh_rotated, R_matrix, fields_rotated = utils.rotate_geometry_and_fields(
@@ -934,17 +1000,12 @@ class Geometry:
             n0 = None
 
         self.info["rotation_matrix"] = R_matrix.tolist()
-        if self.additional_data:
+        additional_data, dropped = _rotate_additional_data(self.additional_data, R_matrix)
+        if dropped:
             logger.warning(
-                "rotate does not carry additional_data over: dropping "
-                f"{', '.join(map(repr, self.additional_data))}"
+                "rotate carries tags, scalar fields, 3-vector fields and 3 x 3 tensor fields "
+                f"of point values: dropping {', '.join(map(repr, dropped))}"
             )
-        if self.coordinates:
-            logger.warning(
-                "rotate does not carry the coordinates over: dropping "
-                f"{', '.join(map(repr, self.coordinates))}"
-            )
-
         return Geometry(
             mesh=mesh_rotated,
             markers=self.markers,
@@ -957,5 +1018,14 @@ class Geometry:
             n0=n0,
             info=self.info,
             unit=self.unit,
-            additional_data_info={},
+            additional_data=additional_data,
+            additional_data_info={
+                n: v for n, v in self.additional_data_info.items() if n in additional_data
+            },
+            electrodes={
+                name: (R_matrix @ np.asarray(p, dtype=float)).tolist()
+                for name, p in self.electrodes.items()
+            },
+            # scalar fields of the position in the heart, which a rotation does not change
+            coordinates=self.coordinates,
         )

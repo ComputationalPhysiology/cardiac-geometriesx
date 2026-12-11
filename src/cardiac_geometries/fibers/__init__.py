@@ -1,12 +1,17 @@
 import functools
 import inspect
 import logging
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 import dolfinx
 
 from ..utils import extract_submesh, transfer_to_parent
 from . import cylinder, lv_ellipsoid, slab, utils
 from .utils import Microstructure
+
+if TYPE_CHECKING:
+    from ..geometry import Geometry
 
 __all__ = ["lv_ellipsoid", "slab", "cylinder", "utils", "Microstructure"]
 
@@ -216,3 +221,88 @@ def generate_fibers(
                 "Lets try with LDRB algorithm to generate fibers.",
             )
         return generate_fibers_ldrb(mesh, cfun=cfun, **kwargs)
+
+
+#: The element families of a fiber space ``family_degree``, by kind: those that fenicsx-ldrb,
+#: which computes the fibers, reads.
+FIBER_SPACE_FAMILIES: dict[str, tuple[str, ...]] = {
+    "continuous": ("Lagrange", "P", "CG"),
+    "discontinuous": ("Discontinuous Lagrange", "DG", "dP"),
+    "quadrature": ("Quadrature", "Q", "Quad"),
+}
+
+
+def check_fiber_space(space: object, name: str = "space") -> None:
+    """Refuse a fiber space that is not of the form ``family_degree``: a family of
+    :data:`FIBER_SPACE_FAMILIES` and an integer degree, at least 1 for a continuous family
+    (``P_1``, ``DG_0``, ``Quadrature_6``).
+
+    Raises
+    ------
+    ValueError
+        Naming the space as `name` (the option or key that gave it).
+    """
+    families = [family for kind in FIBER_SPACE_FAMILIES.values() for family in kind]
+    parts = space.split("_") if isinstance(space, str) else []
+    valid = (
+        len(parts) == 2
+        and parts[0] in families
+        and parts[1].isascii()
+        and parts[1].isdigit()
+        and (parts[0] not in FIBER_SPACE_FAMILIES["continuous"] or int(parts[1]) >= 1)
+    )
+    if not valid:
+        raise ValueError(
+            f"{name} {space!r} is not a space of the form family_degree, such as 'P_1', 'DG_0' "
+            f"or 'Quadrature_6': the family is one of {', '.join(families)}, and the degree an "
+            "integer (at least 1 for a continuous family)"
+        )
+
+
+def add_ldrb_fibers(
+    geometry: "Geometry",
+    angles: Mapping[str, Any] | None = None,
+    space: str = "P_1",
+) -> None:
+    """Compute LDRB fibers (:mod:`ldrb`) on `geometry` and store them as ``f0``, ``s0``, ``n0``.
+
+    All twelve angles are passed explicitly (:func:`.angles.resolve_ldrb_angles`), and recorded
+    in ``info["fibers"]``. Fibers the geometry already has are replaced, with a warning.
+    Collective: every rank must call it.
+
+    Raises
+    ------
+    ValueError
+        If the geometry has no LV endocardium, epicardium or base marker, `angles` is invalid,
+        or `space` is not of the form ``family_degree`` (:func:`check_fiber_space`).
+    """
+    from ..mesh import transform_markers
+    from .angles import resolve_ldrb_angles
+
+    check_fiber_space(space)
+    resolved = resolve_ldrb_angles(angles)
+    kwargs: dict[str, Any] = {**resolved}
+    try:
+        tags = transform_markers(geometry.markers)
+    except KeyError:
+        tags = {}
+    if not (tags.get("lv") and tags.get("epi") and tags.get("base")) or geometry.ffun is None:
+        raise ValueError(
+            "fibers need an LV endocardium (LV_ENDO, or the old LV, ENDO_LV or ENDO), an "
+            "epicardium (EPI) and a base (BASE or a valve plane)"
+        )
+    _, microstructure = ldrb_fibers(
+        geometry.mesh,
+        geometry.ffun,
+        geometry.markers,
+        cfun=geometry.cfun,
+        fiber_method="ldrb",
+        fiber_space=space,
+        **kwargs,
+    )
+    if geometry.f0 is not None or geometry.s0 is not None or geometry.n0 is not None:
+        logger.warning("replacing the fibers the geometry already has")
+    geometry.f0 = microstructure.f0
+    geometry.s0 = microstructure.s0
+    geometry.n0 = microstructure.n0
+    geometry.info["fibers"] = {"method": "ldrb", "space": space, "angles": resolved}
