@@ -159,7 +159,14 @@ def _compute_method(
     options: dict[str, Any],
     fiber_methods: Sequence[str],
 ):
-    import cardiac_coordinates
+    try:
+        import cardiac_coordinates
+    except ImportError as e:
+        raise ImportError(
+            f"The {method!r} coordinates are computed by cardiac-coordinates, which is not "
+            "installed; install it with `pip install cardiac-geometriesx[coordinates]` (or "
+            "`pip install cardiac-coordinates`)"
+        ) from e
 
     options = dict(options)
     markers = options.pop("markers", markers)

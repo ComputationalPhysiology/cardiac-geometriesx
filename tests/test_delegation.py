@@ -10,10 +10,9 @@ from mpi4py import MPI
 import integration_reference as ref
 import numpy as np
 import pytest
-from cardiac_coordinates import aha as new_aha
-from cardiac_coordinates import fiber_laplace
 
 from cardiac_geometries import aha as old_aha
+from cardiac_geometries.aha import _aha as new_aha  # cardiac-coordinates, or the fallback
 from cardiac_geometries.fibers import utils
 
 # a thick cylinder about z with vertical insertion lines at 80 and -60 degrees
@@ -153,7 +152,7 @@ def test_laplace_wrapper_warns_and_matches():
         "cardiac_geometries.fibers.utils.laplace is deprecated and will be removed in the next "
         "major release; use cardiac_coordinates.fiber_laplace.endo_epi_laplace"
     )
-    new = fiber_laplace.endo_epi_laplace(lv.mesh, lv.ffun, **kw)
+    new = utils.endo_epi_laplace(lv.mesh, lv.ffun, **kw)
     assert np.array_equal(old.x.array, new.x.array)
 
 
@@ -174,9 +173,7 @@ def test_regions_match_release_lv_ellipsoid():
 
 def test_laplace_matches_release():
     r = ref.load("lv_ellipsoid", MPI.COMM_WORLD)
-    t = fiber_laplace.endo_epi_laplace(
-        r.mesh, r.ffun, r.markers["ENDO"][0], r.markers["EPI"][0], "P_1"
-    )
+    t = utils.endo_epi_laplace(r.mesh, r.ffun, r.markers["ENDO"][0], r.markers["EPI"][0], "P_1")
     assert np.allclose(t.x.array, r.vertex_values("laplace_endo_epi"), atol=1e-6)
 
 

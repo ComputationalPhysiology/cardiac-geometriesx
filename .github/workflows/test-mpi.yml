@@ -32,3 +32,8 @@ jobs:
 
       - name: Run tests
         run: mpirun -n 2 python3 -m pytest -v
+
+      - name: Run tests without cardiac-coordinates (the fallback, cardiac_geometries._fallback)
+        run: |
+          python3 -m pip uninstall -y cardiac-coordinates
+          mpirun -n 2 python3 -m pytest -v

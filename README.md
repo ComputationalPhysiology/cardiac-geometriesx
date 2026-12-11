@@ -60,8 +60,11 @@ docker run --rm -v $PWD:/home/shared -w /home/shared -it ghcr.io/computationalph
 ## Deprecations
 
 The regions of the myocardium (the AHA segments, the RV regions and the transventricular coordinate) and the
-transmural Laplace solution now come from [cardiac-coordinates](https://github.com/finsberg/cardiac-coordinates),
-which this package depends on. `cardiac_geometries.aha.*` and `cardiac_geometries.fibers.utils.laplace` keep working
+transmural Laplace solution now come from [cardiac-coordinates](https://github.com/ComputationalPhysiology/cardiac-coordinates).
+It is an optional dependency until it is on conda-forge (`pip install cardiac-geometriesx[coordinates]`): without it,
+cardiac-geometriesx uses a copy of the functions it needs (`cardiac_geometries._fallback`, from cardiac-coordinates
+0.1.0, with the same results), and the ventricular coordinates (`coordinates=`) are not available.
+`cardiac_geometries.aha.*` and `cardiac_geometries.fibers.utils.laplace` keep working
 and raise a `DeprecationWarning` naming the replacement (`cardiac_coordinates.aha.*`,
 `cardiac_coordinates.fiber_laplace.endo_epi_laplace`); they will be removed in the next major release.
 `ukb(aha=True)` and `lv_ellipsoid(aha=True)` give the same cell tags as before.

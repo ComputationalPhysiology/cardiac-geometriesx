@@ -10,6 +10,13 @@ import numpy as np
 
 from ..utils import element2array, json_serial
 
+# cardiac-coordinates solves the Laplace problem; without it (an optional dependency until it is
+# on conda-forge) a copy of its function, from cardiac-coordinates 0.1.0.
+try:
+    from cardiac_coordinates.fiber_laplace import endo_epi_laplace
+except ImportError:
+    from .._fallback import endo_epi_laplace  # type: ignore[no-redef]
+
 
 class Microstructure(NamedTuple):
     f0: dolfinx.fem.Function
@@ -114,8 +121,6 @@ def laplace(
     function_space: str,
 ):
     """Deprecated: use :func:`cardiac_coordinates.fiber_laplace.endo_epi_laplace`."""
-    from cardiac_coordinates.fiber_laplace import endo_epi_laplace
-
     warnings.warn(
         "cardiac_geometries.fibers.utils.laplace is deprecated and will be removed in the next "
         "major release; use cardiac_coordinates.fiber_laplace.endo_epi_laplace",

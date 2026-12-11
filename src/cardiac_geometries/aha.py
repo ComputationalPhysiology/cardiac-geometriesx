@@ -6,18 +6,22 @@ the next major release. The constants are re-exported unchanged (a constant cann
 import functools
 import warnings
 
-from cardiac_coordinates import aha as _aha
-from cardiac_coordinates.aha import (  # noqa: F401
-    LEVEL_NAMES,
-    LVOT_TAG,
-    LVOT_TAG_RV_REGIONS,
-    NUM_LEVELS,
-    RV_REGION_NAMES,
-    RV_REGION_OFFSET,
-    RV_TAG,
-    SECTOR_NAMES,
-    TRANSVENTRICULAR_PETSC_OPTIONS,
-)
+# cardiac-coordinates computes the regions; without it (an optional dependency until it is on
+# conda-forge) a copy of its functions, from cardiac-coordinates 0.1.0.
+try:
+    from cardiac_coordinates import aha as _aha
+except ImportError:
+    from . import _fallback as _aha  # type: ignore[no-redef]
+
+LEVEL_NAMES = _aha.LEVEL_NAMES
+LVOT_TAG = _aha.LVOT_TAG
+LVOT_TAG_RV_REGIONS = _aha.LVOT_TAG_RV_REGIONS
+NUM_LEVELS = _aha.NUM_LEVELS
+RV_REGION_NAMES = _aha.RV_REGION_NAMES
+RV_REGION_OFFSET = _aha.RV_REGION_OFFSET
+RV_TAG = _aha.RV_TAG
+SECTOR_NAMES = _aha.SECTOR_NAMES
+TRANSVENTRICULAR_PETSC_OPTIONS = _aha.TRANSVENTRICULAR_PETSC_OPTIONS
 
 
 def _deprecated(name: str):

@@ -1,9 +1,9 @@
 from pathlib import Path
 
 import dolfinx
-from cardiac_coordinates.fiber_laplace import endo_epi_laplace
 
 from . import cylinder, slab, utils
+from .utils import endo_epi_laplace
 
 
 def create_microstructure(

@@ -27,7 +27,6 @@ dependencies = [
     "fenicsx-compat>=0.4.0",
     "structlog",
     "cardiac-geometries-core>=1.6.0",
-    "cardiac-coordinates>=0.1.0",
     "rich-click",
     "io4dolfinx>=1.5.1",
     "scifem",
@@ -39,6 +38,12 @@ file = "README.md"
 content-type = "text/markdown"
 
 [project.optional-dependencies]
+# The regions and the analytic-fiber Laplace solve; without it, a copy of its functions
+# (cardiac_geometries._fallback) is used. Optional until cardiac-coordinates is on conda-forge.
+# Needed for the ventricular coordinates (`coordinates=`, `--coordinates`).
+coordinates = [
+    "cardiac-coordinates>=0.1.0",
+]
 pyvista = [
     "pyvista",
 ]
@@ -68,6 +73,7 @@ docs = [
     "sphinx-copybutton",
 ]
 test = [
+    "cardiac-coordinates>=0.1.0",
     "pyvista",
     "pre-commit",
     "pytest",

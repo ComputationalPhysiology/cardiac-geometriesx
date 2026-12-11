@@ -3,8 +3,9 @@
 A generator can compute ventricular coordinates for the mesh it makes and save them in the
 geometry file, so that a simulation can place regions, fibres or measurements by position in
 the heart rather than by position in space. The coordinates come from
-[cardiac-coordinates](https://github.com/finsberg/cardiac-coordinates); cardiac-geometriesx calls
-it on the mesh it has just made and keeps the result on that mesh, the one you simulate on.
+[cardiac-coordinates](https://github.com/ComputationalPhysiology/cardiac-coordinates); cardiac-geometriesx calls
+it on the mesh it has just made and keeps the result on that mesh, the one you simulate on. It is an optional
+dependency: install it with `pip install cardiac-geometriesx[coordinates]`.
 
 ```python
 import cardiac_geometries as cg

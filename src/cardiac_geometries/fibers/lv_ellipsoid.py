@@ -2,10 +2,10 @@ from pathlib import Path
 
 import dolfinx
 import numpy as np
-from cardiac_coordinates.fiber_laplace import endo_epi_laplace
 
 from ..utils import space_from_string
 from . import utils
+from .utils import endo_epi_laplace
 
 
 def mu_theta(
