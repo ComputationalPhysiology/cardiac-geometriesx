@@ -1,7 +1,11 @@
 """Deprecated: the regions of the myocardium (the AHA segments, the RV regions and the
 transventricular coordinate) moved to :mod:`cardiac_coordinates.aha`. The functions here keep
 their signatures and results and warn with a :class:`DeprecationWarning`; they will be removed in
-the next major release. The constants are re-exported unchanged (a constant cannot warn)."""
+the next major release. The constants are re-exported unchanged (a constant cannot warn).
+
+Without cardiac-coordinates (`FALLBACK`) the functions are those of
+:mod:`cardiac_geometries._fallback` and do not warn: the deprecation starts once
+cardiac-coordinates is on conda-forge."""
 
 import functools
 import warnings
@@ -10,8 +14,13 @@ import warnings
 # conda-forge) a copy of its functions, from cardiac-coordinates 0.1.0.
 try:
     from cardiac_coordinates import aha as _aha
+
+    #: whether the fallback is used (cardiac-coordinates is not installed)
+    FALLBACK = False
 except ImportError:
     from . import _fallback as _aha  # type: ignore[no-redef]
+
+    FALLBACK = True
 
 LEVEL_NAMES = _aha.LEVEL_NAMES
 LVOT_TAG = _aha.LVOT_TAG
@@ -33,7 +42,8 @@ def _deprecated(name: str):
 
     @functools.wraps(getattr(_aha, name))
     def wrapper(*args, **kwargs):
-        warnings.warn(message, DeprecationWarning, stacklevel=2)
+        if not FALLBACK:
+            warnings.warn(message, DeprecationWarning, stacklevel=2)
         return getattr(_aha, name)(*args, **kwargs)
 
     return wrapper

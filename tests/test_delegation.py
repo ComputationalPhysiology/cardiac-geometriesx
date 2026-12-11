@@ -10,6 +10,7 @@ from mpi4py import MPI
 import integration_reference as ref
 import numpy as np
 import pytest
+from deprecation import deprecated, messages
 
 from cardiac_geometries import aha as old_aha
 from cardiac_geometries.aha import _aha as new_aha  # cardiac-coordinates, or the fallback
@@ -107,14 +108,16 @@ def test_wrappers_warn_and_match(name):
 
     call = _calls()[name]
     if call is None:
-        with pytest.warns(DeprecationWarning) as w:
+        with deprecated() as w:
             with pytest.raises(Exception):
                 old()  # arguments missing: the warning comes first
-        assert str(w[0].message) == expected
+        got_messages, expected_messages = messages(w, expected)
+        assert got_messages == expected_messages
         return
-    with pytest.warns(DeprecationWarning) as w:
+    with deprecated() as w:
         got = call(old_aha)
-    assert [str(x.message) for x in w if x.category is DeprecationWarning] == [expected]
+    got_messages, expected_messages = messages(w, expected)
+    assert got_messages == expected_messages
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeprecationWarning)
         assert _same(got, call(new_aha))
@@ -146,12 +149,14 @@ def test_laplace_wrapper_warns_and_matches():
         str(inspect.signature(utils.laplace))
         == _signatures()["cardiac_geometries.fibers.utils.laplace"]
     )
-    with pytest.warns(DeprecationWarning) as w:
+    with deprecated() as w:
         old = utils.laplace(lv.mesh, lv.ffun, **kw)
-    assert str(w[0].message) == (
+    got_messages, expected_messages = messages(
+        w,
         "cardiac_geometries.fibers.utils.laplace is deprecated and will be removed in the next "
-        "major release; use cardiac_coordinates.fiber_laplace.endo_epi_laplace"
+        "major release; use cardiac_coordinates.fiber_laplace.endo_epi_laplace",
     )
+    assert got_messages == expected_messages
     new = utils.endo_epi_laplace(lv.mesh, lv.ffun, **kw)
     assert np.array_equal(old.x.array, new.x.array)
 

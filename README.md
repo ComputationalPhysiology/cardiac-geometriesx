@@ -65,7 +65,7 @@ It is an optional dependency until it is on conda-forge (`pip install cardiac-ge
 cardiac-geometriesx uses a copy of the functions it needs (`cardiac_geometries._fallback`, from cardiac-coordinates
 0.1.0, with the same results), and the ventricular coordinates (`coordinates=`) are not available.
 `cardiac_geometries.aha.*` and `cardiac_geometries.fibers.utils.laplace` keep working
-and raise a `DeprecationWarning` naming the replacement (`cardiac_coordinates.aha.*`,
+and, when cardiac-coordinates is installed, raise a `DeprecationWarning` naming the replacement (`cardiac_coordinates.aha.*`,
 `cardiac_coordinates.fiber_laplace.endo_epi_laplace`); they will be removed in the next major release.
 `ukb(aha=True)` and `lv_ellipsoid(aha=True)` give the same cell tags as before.
 

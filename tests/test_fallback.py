@@ -21,6 +21,11 @@ import cardiac_geometries, cardiac_geometries.aha, cardiac_geometries.fibers.uti
 from cardiac_geometries import coordinates
 assert cardiac_geometries.aha._aha.__name__ == "cardiac_geometries._fallback"
 assert fu.endo_epi_laplace.__module__ == "cardiac_geometries._fallback"
+assert cardiac_geometries.aha.FALLBACK and fu.FALLBACK
+# the deprecation wrappers are silent: their replacements are in cardiac-coordinates
+import warnings
+warnings.simplefilter("error", DeprecationWarning)
+cardiac_geometries.aha.aha_markers()
 try:
     coordinates._compute_method("cobiveco", None, None, {}, {}, ())
 except ImportError as e:

@@ -14,8 +14,13 @@ from ..utils import element2array, json_serial
 # on conda-forge) a copy of its function, from cardiac-coordinates 0.1.0.
 try:
     from cardiac_coordinates.fiber_laplace import endo_epi_laplace
+
+    #: whether the fallback is used (cardiac-coordinates is not installed)
+    FALLBACK = False
 except ImportError:
     from .._fallback import endo_epi_laplace  # type: ignore[no-redef]
+
+    FALLBACK = True
 
 
 class Microstructure(NamedTuple):
@@ -120,11 +125,13 @@ def laplace(
     epi_marker: int,
     function_space: str,
 ):
-    """Deprecated: use :func:`cardiac_coordinates.fiber_laplace.endo_epi_laplace`."""
-    warnings.warn(
-        "cardiac_geometries.fibers.utils.laplace is deprecated and will be removed in the next "
-        "major release; use cardiac_coordinates.fiber_laplace.endo_epi_laplace",
-        DeprecationWarning,
-        stacklevel=2,
-    )
+    """Deprecated: use :func:`cardiac_coordinates.fiber_laplace.endo_epi_laplace`. Silent without
+    cardiac-coordinates (`FALLBACK`): the deprecation starts once it is on conda-forge."""
+    if not FALLBACK:
+        warnings.warn(
+            "cardiac_geometries.fibers.utils.laplace is deprecated and will be removed in the next "
+            "major release; use cardiac_coordinates.fiber_laplace.endo_epi_laplace",
+            DeprecationWarning,
+            stacklevel=2,
+        )
     return endo_epi_laplace(mesh, ffun, endo_marker, epi_marker, function_space)
