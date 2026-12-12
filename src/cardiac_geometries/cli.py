@@ -569,6 +569,14 @@ def from_volume(
     show_default=True,
 )
 @click.option(
+    "--fiber-transmural",
+    default="analytic",
+    type=click.Choice(["analytic", "laplace"]),
+    help="Transmural coordinate the fiber angle varies in: the ellipsoid's own (analytic, as in "
+    "Land et al. 2015) or a Laplace solution",
+    show_default=True,
+)
+@click.option(
     "--aha/--no-aha",
     default=False,
     is_flag=True,
@@ -618,6 +626,7 @@ def lv_ellipsoid(
     fiber_angle_endo: float = -60,
     fiber_angle_epi: float = +60,
     fiber_space: str = "P_1",
+    fiber_transmural: str = "analytic",
     aha: bool = False,
     dmu_factor: float = 1 / 4,
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
@@ -643,6 +652,7 @@ def lv_ellipsoid(
         fiber_angle_endo=fiber_angle_endo,
         fiber_angle_epi=fiber_angle_epi,
         fiber_space=fiber_space,
+        fiber_transmural=fiber_transmural,
         aha=aha,
         dmu_factor=dmu_factor,
         ghost_mode=ghost_mode,

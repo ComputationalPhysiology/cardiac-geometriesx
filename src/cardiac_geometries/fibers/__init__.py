@@ -127,6 +127,8 @@ def generate_fibers(
         kwargs["alpha_epi"] = kwargs.pop("fiber_angle_epi")
     if "fiber_space" in kwargs:
         kwargs["function_space"] = kwargs.pop("fiber_space")
+    if "fiber_transmural" in kwargs:
+        kwargs["transmural"] = kwargs.pop("fiber_transmural")
 
     if mesh_type == "slab":
         return slab.create_microstructure(mesh, **kwargs)
