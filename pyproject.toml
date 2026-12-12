@@ -68,7 +68,7 @@ docs = [
     "vtk>=9.5.0",
     "trame-vuetify",
     "ipywidgets",
-    "fenicsx-ldrb>=0.3.0",  # lower bound (the release with `coordinates=`) is set at release
+    "fenicsx-ldrb>=0.6.0",  # lower bound (the release with `coordinates=`) is set at release
     "ukb-atlas>=2.2.1",
     "sphinx-codeautolink",
     "sphinx-copybutton",
