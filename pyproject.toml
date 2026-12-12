@@ -28,7 +28,7 @@ dependencies = [
     "structlog",
     "cardiac-geometries-core>=1.6.0",
     "rich-click",
-    "io4dolfinx>=1.5.1",
+    "io4dolfinx>=2.4.0",
     "scifem",
     "scipy",
     "toml",
