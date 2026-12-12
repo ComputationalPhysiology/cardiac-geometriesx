@@ -92,6 +92,12 @@ def ldrb_fibers(
     before it did), the fibers solve their own Laplace problems and
     `coordinates` is not used (logged on rank 0).
 
+    Raises
+    ------
+    ValueError
+        If `coordinates` are passed for a geometry with meshed cavities (and the
+        installed fenicsx-ldrb takes them).
+
     Returns
     -------
     tuple[ldrb.io.LDRBOutput | ldrb.io.DosteOutput, Microstructure]
@@ -168,6 +174,13 @@ def _ldrb_fibers(
         has_cavities = any(name.endswith("_CAVITY") for name in markers)
         if not has_cavities or cfun is None or ffun is None:
             domain = (mesh, ffun, None)
+        elif coordinates is not None:
+            raise ValueError(
+                "coordinates cannot be passed for a geometry with meshed cavities: the fibers "
+                "are computed on a wall submesh made here, not on the mesh the coordinates were "
+                "computed on. Pass coordinates=None, or use coordinates= of the mesh functions "
+                "(e.g. cardiac_geometries.mesh.ukb), which compute both on the same wall submesh"
+            )
         else:
             domain = extract_submesh(mesh, cfun, ffun, [markers["Wall"][0]])
     wall, wall_ffun, parent_cells = domain

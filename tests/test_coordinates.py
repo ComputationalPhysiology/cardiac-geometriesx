@@ -669,3 +669,31 @@ def test_ldrb_takes_coordinates(monkeypatch):
     fake_mesh = SimpleNamespace(comm=COMM)
     system, _ = ldrb_fibers(fake_mesh, None, markers, fiber_method="doste", coordinates=object())
     assert received == [{"lv": [1], "epi": [2], "mv": [3], "av": [4]}]
+
+
+def test_ldrb_fibers_rejects_coordinates_with_cavities(monkeypatch):
+    """With meshed cavities the fibers are computed on a wall submesh made inside `ldrb_fibers`,
+    so no coordinates can have been computed on it: a ValueError naming the cause, raised before
+    the submesh is made."""
+    from types import SimpleNamespace
+
+    import cardiac_geometries.fibers as fibers
+
+    mesh = dolfinx.mesh.create_unit_cube(COMM, 2, 2, 2)
+    tdim = mesh.topology.dim
+    n = mesh.topology.index_map(tdim).size_local
+    mid = dolfinx.mesh.compute_midpoints(mesh, tdim, np.arange(n, dtype=np.int32))
+    cfun = dolfinx.mesh.meshtags(
+        mesh, tdim, np.arange(n, dtype=np.int32), np.where(mid[:, 0] < 0.5, 2, 1).astype(np.int32)
+    )
+    empty = np.array([], dtype=np.int32)
+    ffun = dolfinx.mesh.meshtags(mesh, tdim - 1, empty, empty)
+    markers = {"LV_ENDO": (1, 2), "EPI": (2, 2), "BASE": (3, 2), "Wall": (1, 3)}
+    markers["LV_CAVITY"] = (2, 3)
+
+    def no_submesh(*args, **kwargs):
+        raise AssertionError("the wall submesh is made before the coordinates are rejected")
+
+    monkeypatch.setattr(fibers, "extract_submesh", no_submesh)
+    with pytest.raises(ValueError, match="meshed cavities"):
+        fibers.ldrb_fibers(mesh, ffun, markers, cfun, coordinates=SimpleNamespace(mesh=mesh))
