@@ -267,17 +267,20 @@ def create_microstructure(
     alpha_epi: float = 60,
     long_axis: int = 0,
     outdir: str | Path | None = None,
-    transmural: str = "laplace",
+    transmural: str = "analytic",
     **kwargs,
 ):
     """Create the microstructure of an LV ellipsoid.
 
     `transmural` selects the transmural coordinate the fiber angle varies
-    linearly in: ``"laplace"``, the solution of a Laplace problem between ENDO
-    and EPI, or ``"analytic"``, the coordinate of the ellipsoid itself (see
-    `transmural_coordinate`), which is the one of the benchmark of Land et al.
-    (2015). Use ``"analytic"`` on the meridian of an axisymmetric geometry,
-    where a planar Laplace problem is not the axisymmetric one.
+    linearly in: ``"analytic"`` (the default), the coordinate of the ellipsoid
+    itself (see `transmural_coordinate`), which is the one of the benchmark of
+    Land et al. (2015), or ``"laplace"``, the solution of a Laplace problem
+    between ENDO and EPI. The fiber directions are built from the ellipsoid's
+    parametrization at that coordinate, so only ``"analytic"`` gives the
+    analytic fibers; the two coordinates differ most near the apex. Use
+    ``"analytic"`` on the meridian of an axisymmetric geometry too, where a
+    planar Laplace problem is not the axisymmetric one.
     """
     if transmural == "laplace":
         t = utils.laplace(

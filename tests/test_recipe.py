@@ -504,6 +504,7 @@ def test_the_names(tmp_path):
         "fiber_space",
         "fiber_method",
         "fiber_angles",
+        "fiber_transmural",
     )
     assert set(GENERATORS) == {
         "ukb",

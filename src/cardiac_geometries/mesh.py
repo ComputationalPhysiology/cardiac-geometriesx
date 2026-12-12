@@ -821,6 +821,7 @@ def lv_ellipsoid(
     fiber_angle_endo: float = 60,
     fiber_angle_epi: float = -60,
     fiber_space: str = "P_1",
+    fiber_transmural: str = "analytic",
     aha: bool = False,
     dmu_factor: float = 1 / 4,
     verbose: bool = False,
@@ -862,6 +863,13 @@ def lv_ellipsoid(
         Angle for the epicardium, by default -60
     fiber_space : str, optional
         Function space for fibers of the form family_degree, by default "P_1"
+    fiber_transmural : str, optional
+        The transmural coordinate the fiber angle varies linearly in: "analytic",
+        the coordinate of the ellipsoid itself, as in the benchmark of Land et al.
+        (2015), or "laplace", the solution of a Laplace problem between ENDO and EPI
+        (the only choice before 0.26). See
+        `cardiac_geometries.fibers.lv_ellipsoid.create_microstructure`. By default
+        "analytic"
     aha : bool, optional
         If True create 17-segment AHA regions
     dmu_factor : float, optional
@@ -889,6 +897,10 @@ def lv_ellipsoid(
 
     """
     _check_unit(unit)
+    if fiber_transmural not in ("analytic", "laplace"):
+        raise ValueError(
+            f"Unknown fiber_transmural {fiber_transmural!r}, expected 'analytic' or 'laplace'"
+        )
 
     outdir = Path(outdir)
     mesh_name = outdir / "lv_ellipsoid.msh"
@@ -906,6 +918,7 @@ def lv_ellipsoid(
         "fiber_angle_endo": fiber_angle_endo,
         "fiber_angle_epi": fiber_angle_epi,
         "fiber_space": fiber_space,
+        "fiber_transmural": fiber_transmural,
         "aha": aha,
         "dmu_factor": dmu_factor,
         "mesh_type": "lv_ellipsoid",
@@ -987,6 +1000,7 @@ def lv_ellipsoid(
             r_long_epi=r_long_epi,
             alpha_endo=fiber_angle_endo,
             alpha_epi=fiber_angle_epi,
+            transmural=fiber_transmural,
         )
         kwargs["f0"] = system.f0
         kwargs["s0"] = system.s0
