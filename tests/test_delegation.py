@@ -3,6 +3,7 @@ in ``cardiac_geometries.aha`` and ``cardiac_geometries.fibers.utils`` are deprec
 The reference data in ``tests/data`` are tags and values made with cardiac-geometriesx 0.23.2."""
 
 import inspect
+import re
 import warnings
 
 from mpi4py import MPI
@@ -30,6 +31,13 @@ def _tags(tags, mesh):
     values = np.zeros(n, dtype=np.int32)
     values[tags.indices] = tags.values
     return values
+
+
+def _sig(obj_or_str) -> str:
+    """A signature as a string, without the ``typing.`` prefixes: Python 3.14 drops them inside
+    unions (``dict[str, Any] | None``) while earlier versions keep them."""
+    s = obj_or_str if isinstance(obj_or_str, str) else str(inspect.signature(obj_or_str))
+    return re.sub(r"\btyping\.", "", s)
 
 
 def _signatures():
@@ -103,8 +111,8 @@ def test_wrappers_warn_and_match(name):
     )
     # the recorded signature of the released function
     recorded = _signatures()[f"cardiac_geometries.aha.{name}"]
-    assert str(inspect.signature(old)) == recorded
-    assert str(inspect.signature(old)) == str(inspect.signature(new))
+    assert _sig(old) == _sig(recorded)
+    assert _sig(old) == _sig(new)
 
     call = _calls()[name]
     if call is None:
@@ -145,10 +153,7 @@ def test_laplace_wrapper_warns_and_matches():
         "epi_marker": lv.markers["EPI"][0],
         "function_space": "P_1",
     }
-    assert (
-        str(inspect.signature(utils.laplace))
-        == _signatures()["cardiac_geometries.fibers.utils.laplace"]
-    )
+    assert _sig(utils.laplace) == _sig(_signatures()["cardiac_geometries.fibers.utils.laplace"])
     with deprecated() as w:
         old = utils.laplace(lv.mesh, lv.ffun, **kw)
     got_messages, expected_messages = messages(
