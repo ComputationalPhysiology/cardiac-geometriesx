@@ -18,6 +18,13 @@ import numpy as np
 from structlog import get_logger
 
 from . import utils
+from .coordinates import (
+    _FIBER_LAPLACE,
+    _compute_coordinates,
+    _geometry_domain,
+    check_methods,
+    compute_coordinates,
+)
 from .geometry import DEFAULT_IO_BACKEND, Geometry, geometry_path, save_geometry
 from .input_tables import DATA_FIELD_KEYS, check_field_keys
 from .metadata import UNITS
@@ -164,6 +171,88 @@ REUSE_KEYS = (
 )
 
 
+def _coordinates(
+    mesh: dolfinx.mesh.Mesh,
+    ffun: dolfinx.mesh.MeshTags | None,
+    cfun: dolfinx.mesh.MeshTags | None,
+    markers: dict[str, tuple[int, int]],
+    methods: typing.Sequence[str],
+    options: dict[str, dict] | None,
+) -> dict[str, dict[str, dolfinx.fem.Function]]:
+    """The fields of the coordinate `methods` (:func:`compute_coordinates`), {} for none."""
+    if not methods:
+        return {}
+    if ffun is None:
+        raise ValueError("Coordinates need the facet tags of the mesh")
+    return compute_coordinates(mesh, ffun, cfun, markers, methods, options)[0]
+
+
+def _ldrb_fibers_and_coordinates(
+    mesh: dolfinx.mesh.Mesh,
+    ffun: dolfinx.mesh.MeshTags | None,
+    cfun: dolfinx.mesh.MeshTags | None,
+    markers: dict[str, tuple[int, int]],
+    methods: typing.Sequence[str],
+    options: dict[str, dict] | None,
+    create_fibers: bool,
+    fiber_method: str,
+    **fiber_kwargs,
+) -> tuple[dict[str, dolfinx.fem.Function], dict[str, dict[str, dolfinx.fem.Function]]]:
+    """The rule-based fibers of fenicsx-ldrb (:func:`~cardiac_geometries.fibers.ldrb_fibers`,
+    if `create_fibers`) and the fields of the coordinate `methods` (:func:`compute_coordinates`).
+
+    No Laplace problem is solved twice: with ``"cobiveco"`` in `methods`, the Cobiveco
+    computation also solves the fiber method's Laplace problems (``fiber_methods``, see
+    :data:`~cardiac_geometries.coordinates._FIBER_LAPLACE`), on the same mesh object as the
+    fibers (the ``Wall`` submesh of a closed geometry, `_geometry_domain`), and the fibers take
+    them from its result. Where the result lacks them (Doste needs CobivecoX, which plain
+    Cobiveco is not), or where the installed fenicsx-ldrb does not take ``coordinates`` (its
+    releases before that argument), the fibers solve their own.
+    """
+    fibers: dict[str, dolfinx.fem.Function] = {}
+    fields: dict[str, dict[str, dolfinx.fem.Function]] = {}
+    results: dict[str, typing.Any] = {}
+    domain = None
+    laplace = _FIBER_LAPLACE.get(fiber_method)  # None: _ldrb_fibers raises the error
+    if methods:
+        if ffun is None:
+            raise ValueError("Coordinates need the facet tags of the mesh")
+        fiber_methods: tuple[str, ...] = ()
+        if create_fibers and "cobiveco" in methods and laplace is not None:
+            from .fibers import _log_no_coordinates, ldrb_takes_coordinates
+
+            if ldrb_takes_coordinates(fiber_method):
+                fiber_methods = (laplace,)
+            else:
+                _log_no_coordinates(mesh.comm)
+        domain = _geometry_domain(mesh, ffun, cfun, markers)
+        fields, results = _compute_coordinates(
+            mesh, ffun, cfun, markers, methods, options, fiber_methods, domain
+        )
+    if create_fibers:
+        from .fibers import _ldrb_fibers
+
+        coordinates = results.get("cobiveco")
+        if coordinates is not None and not any(
+            k.startswith(f"{laplace}/") for k in coordinates.laplace
+        ):
+            coordinates = None
+        with dolfinx.common.Timer(TIMER_FIBERS):
+            _, microstructure = _ldrb_fibers(
+                mesh,
+                ffun,
+                markers,
+                cfun,
+                fiber_kwargs.pop("clipped", False),
+                fiber_method,
+                coordinates,
+                domain if coordinates is not None else None,
+                **fiber_kwargs,
+            )
+        fibers = microstructure._asdict()
+    return fibers, fields
+
+
 def _check_unit(unit: str | None) -> None:
     """Raise `ValueError` for a unit that is given and not one of :data:`UNITS`."""
     if unit is not None and unit not in UNITS:
@@ -211,7 +300,9 @@ def _reuse_error(outdir: Path, expected: dict, aha: bool) -> tuple[str, str] | N
 
 def _ukb_regions(gmsh_geometry, outdir: Path, case: str, rv_regions: bool, rv_septum_fraction):
     """The AHA (and RV) region cell tags of a UKB BiV mesh, and the markers with them."""
-    from .aha import biv_aha
+    from .aha import _aha
+
+    biv_aha = _aha.biv_aha
 
     if gmsh_geometry.ffun is None:
         raise ValueError("AHA segments need the facet tags of the mesh")
@@ -223,7 +314,9 @@ def _ukb_regions(gmsh_geometry, outdir: Path, case: str, rv_regions: bool, rv_se
         )
     landmarks = json.loads(landmarks_file.read_text())
     if rv_regions:
-        from .aha import biv_regions
+        from .aha import _aha
+
+        biv_regions = _aha.biv_regions
 
         assert rv_septum_fraction is not None
         cfun, aha_markers = biv_regions(
@@ -268,6 +361,8 @@ def ukb(
     rv_septum_fraction: float | None = None,
     reuse_mesh: bool = False,
     score: typing.Sequence[float] | None = None,
+    coordinates: typing.Sequence[str] | None = None,
+    coordinates_options: dict[str, dict] | None = None,
     scale: float = 1.0,
     unit: str | None = None,
     fiber_angles: Mapping[str, Any] | None = None,
@@ -335,13 +430,13 @@ def ukb(
     aha : bool, optional
         If True, the cell tags are the 17 AHA segments of the LV, the RV free wall
         ("RV") and the LV above the mitral plane ("LVOT"), see
-        :func:`cardiac_geometries.aha.biv_aha`. Only for the "biv" geometry (not
+        :func:`cardiac_coordinates.aha.biv_aha`. Only for the "biv" geometry (not
         clipped), and it needs ukb-atlas >= 2.2 for the landmarks. By default False
     rv_regions : bool, optional
         If True (with `aha`), the RV is divided into the 15 regions of Zhong et al.
         (2012) (tags 18-32) and the septum is split between the LV and the RV by a
         transventricular Laplace solution; the LV above the mitral plane is 33. See
-        :func:`cardiac_geometries.aha.biv_regions`. By default False
+        :func:`cardiac_coordinates.aha.biv_regions`. By default False
     rv_septum_fraction : float | None, optional
         With `rv_regions`, the share of the septum, in the transventricular coordinate
         from the RV side, that belongs to the RV, in [0, 1]: 0 gives the whole septum to
@@ -358,6 +453,16 @@ def ukb(
         PCA scores of the shape, in standard deviations, one per mode from mode 0 (passed to
         ukb-atlas as ``--score``). When given they replace `mode` and `std`, so shapes that
         combine several modes can be made. By default None
+    coordinates : Sequence[str], optional
+        Ventricular coordinates to compute with cardiac-coordinates and save with the
+        geometry (``Geometry.coordinates``): ``"cobiveco"`` (CobivecoX with the four valve
+        planes, Cobiveco on a flat base; biventricular meshes only) and/or ``"uvc"`` (UVC,
+        biventricular or LV-only). On a closed geometry they are computed on the wall and are
+        0 inside the cavities. See :mod:`cardiac_geometries.coordinates`. By default none
+    coordinates_options : dict[str, dict] | None, optional
+        Per method, keyword arguments of its ``compute`` in cardiac-coordinates, e.g.
+        ``{"uvc": {"septum_point": [0, 1, 0]}}``; ``"markers"`` replaces the markers. By
+        default None
     scale : float, optional
         Factor that every coordinate is multiplied by, applied last (after the regions, whose
         landmarks are in mm, and the fibers, which a uniform scaling does not change). Needs
@@ -411,6 +516,7 @@ def ukb(
     fiber_angle_epi = -60 if fiber_angle_epi is None else fiber_angle_epi
     if geometry not in UKB_GEOMETRIES:
         raise ValueError(f"Unknown geometry {geometry!r}, expected one of {UKB_GEOMETRIES}")
+    coordinates = check_methods(coordinates)
     if clipped and geometry != "biv":
         raise ValueError("Clipping is only supported for the 'biv' geometry")
     if fiber_method is None:
@@ -546,29 +652,25 @@ def ukb(
                 gmsh_geometry, outdir, case, rv_regions, rv_septum_fraction
             )
 
-    fibers = {}
-    system = None
-    if create_fibers:
-        from .fibers import ldrb_fibers
-
-        if resolved_angles is not None:
-            angles: dict[str, Any] = dict(resolved_angles)
-        else:
-            angles = {"alpha_endo_lv": fiber_angle_endo, "alpha_epi_lv": fiber_angle_epi}
-            if fiber_method == "ldrb":
-                angles |= {"beta_endo_lv": 0, "beta_epi_lv": 0}
-        with dolfinx.common.Timer(TIMER_FIBERS):
-            system, microstructure = ldrb_fibers(
-                mesh=gmsh_geometry.mesh,
-                ffun=gmsh_geometry.ffun,
-                cfun=gmsh_geometry.cfun,
-                markers=gmsh_geometry.markers,
-                clipped=clipped,
-                fiber_method=fiber_method,
-                fiber_space=fiber_space,
-                **angles,
-            )
-        fibers = microstructure._asdict()
+    if resolved_angles is not None:
+        angles: dict[str, Any] = dict(resolved_angles)
+    else:
+        angles = {"alpha_endo_lv": fiber_angle_endo, "alpha_epi_lv": fiber_angle_epi}
+        if fiber_method == "ldrb":
+            angles |= {"beta_endo_lv": 0, "beta_epi_lv": 0}
+    fibers, coordinate_fields = _ldrb_fibers_and_coordinates(
+        gmsh_geometry.mesh,
+        gmsh_geometry.ffun,
+        gmsh_geometry.cfun,
+        gmsh_geometry.markers,
+        coordinates,
+        coordinates_options,
+        create_fibers=create_fibers,
+        fiber_method=fiber_method,
+        clipped=clipped,
+        fiber_space=fiber_space,
+        **angles,
+    )
 
     if scale != 1.0:
         gmsh_geometry.mesh.geometry.x[:] *= scale
@@ -586,6 +688,7 @@ def ukb(
             f0=fibers.get("f0", None),
             s0=fibers.get("s0", None),
             n0=fibers.get("n0", None),
+            coordinates=coordinate_fields,
         )
         # Written last, so a folder with info.json holds a complete result (see reuse_mesh)
         with on_rank0(comm) as active:
@@ -606,6 +709,7 @@ def ukb(
         s0=fibers.get("s0", None),
         n0=fibers.get("n0", None),
         info=info,
+        coordinates=coordinate_fields,
     )
 
 
@@ -633,6 +737,8 @@ def biv_ellipsoid(
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     unit: str = "cm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    coordinates: typing.Sequence[str] | None = None,
+    coordinates_options: dict[str, dict] | None = None,
 ) -> Geometry:
     """Create BiV ellipsoidal geometry
 
@@ -680,6 +786,16 @@ def biv_ellipsoid(
     unit : str, optional
         Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
         records, by default "cm"
+    coordinates : Sequence[str], optional
+        Ventricular coordinates to compute with cardiac-coordinates and save with the
+        geometry (``Geometry.coordinates``): ``"cobiveco"`` (CobivecoX with the four valve
+        planes, Cobiveco on a flat base; biventricular meshes only) and/or ``"uvc"`` (UVC,
+        biventricular or LV-only). On a closed geometry they are computed on the wall and are
+        0 inside the cavities. See :mod:`cardiac_geometries.coordinates`. By default none
+    coordinates_options : dict[str, dict] | None, optional
+        Per method, keyword arguments of its ``compute`` in cardiac-coordinates, e.g.
+        ``{"uvc": {"septum_point": [0, 1, 0]}}``; ``"markers"`` replaces the markers. By
+        default None
 
     Returns
     -------
@@ -688,6 +804,7 @@ def biv_ellipsoid(
 
     """
     _check_unit(unit)
+    coordinates = check_methods(coordinates)
     outdir = Path(outdir)
     mesh_name = outdir / "biv_ellipsoid.msh"
     info = {
@@ -750,31 +867,21 @@ def biv_ellipsoid(
         if active:
             with open(outdir / "markers.json", "w") as f:
                 json.dump(geometry.markers, f, default=utils.json_serial)
-    fibers = {}
-    if create_fibers:
-        try:
-            import ldrb
-        except ImportError:
-            msg = (
-                "To create fibers you need to install the ldrb package "
-                "which you can install with pip install fenicsx-ldrb"
-            )
-            raise ImportError(msg)
-
-        ldrb_markers = transform_markers(geometry.markers)
-
-        system = ldrb.dolfinx_ldrb(
-            mesh=geometry.mesh,
-            ffun=geometry.ffun,
-            markers=ldrb_markers,
-            alpha_endo_lv=fiber_angle_endo,
-            alpha_epi_lv=fiber_angle_epi,
-            beta_endo_lv=0,
-            beta_epi_lv=0,
-            fiber_space=fiber_space,
-        )
-
-        fibers = {"f0": system.f0, "s0": system.s0, "n0": system.n0}
+    fibers, coordinate_fields = _ldrb_fibers_and_coordinates(
+        geometry.mesh,
+        geometry.ffun,
+        geometry.cfun,
+        geometry.markers,
+        coordinates,
+        coordinates_options,
+        create_fibers=create_fibers,
+        fiber_method="ldrb",
+        alpha_endo_lv=fiber_angle_endo,
+        alpha_epi_lv=fiber_angle_epi,
+        beta_endo_lv=0,
+        beta_epi_lv=0,
+        fiber_space=fiber_space,
+    )
 
     save_geometry(
         unit=unit,
@@ -789,6 +896,7 @@ def biv_ellipsoid(
         f0=fibers.get("f0", None),
         s0=fibers.get("s0", None),
         n0=fibers.get("n0", None),
+        coordinates=coordinate_fields,
     )
 
     return Geometry(
@@ -803,6 +911,7 @@ def biv_ellipsoid(
         s0=fibers.get("s0", None),
         n0=fibers.get("n0", None),
         info=info,
+        coordinates=coordinate_fields,
     )
 
 
@@ -829,6 +938,8 @@ def lv_ellipsoid(
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    coordinates: typing.Sequence[str] | None = None,
+    coordinates_options: dict[str, dict] | None = None,
 ) -> Geometry:
     """Create an LV ellipsoidal geometry
 
@@ -881,6 +992,16 @@ def lv_ellipsoid(
     unit : str, optional
         Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
         records, by default "mm"
+    coordinates : Sequence[str], optional
+        Ventricular coordinates to compute with cardiac-coordinates and save with the
+        geometry (``Geometry.coordinates``): ``"cobiveco"`` (CobivecoX with the four valve
+        planes, Cobiveco on a flat base; biventricular meshes only) and/or ``"uvc"`` (UVC,
+        biventricular or LV-only). On a closed geometry they are computed on the wall and are
+        0 inside the cavities. See :mod:`cardiac_geometries.coordinates`. By default none
+    coordinates_options : dict[str, dict] | None, optional
+        Per method, keyword arguments of its ``compute`` in cardiac-coordinates, e.g.
+        ``{"uvc": {"septum_point": [0, 1, 0]}}``; ``"markers"`` replaces the markers. By
+        default None
 
     Returns
     -------
@@ -889,6 +1010,7 @@ def lv_ellipsoid(
 
     """
     _check_unit(unit)
+    coordinates = check_methods(coordinates)
 
     outdir = Path(outdir)
     mesh_name = outdir / "lv_ellipsoid.msh"
@@ -947,7 +1069,9 @@ def lv_ellipsoid(
 
     kwargs: dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function | None] = {"cfun": geometry.cfun}
     if aha:
-        from .aha import lv_aha
+        from .aha import _aha
+
+        lv_aha = _aha.lv_aha
 
         aha_func, markers = lv_aha(
             mesh=geometry.mesh,
@@ -1001,6 +1125,15 @@ def lv_ellipsoid(
     n0 = kwargs.get("n0", None)
     assert n0 is None or isinstance(n0, dolfinx.fem.Function)
 
+    coordinate_fields = _coordinates(
+        geometry.mesh,
+        geometry.ffun,
+        geometry.cfun,
+        geometry.markers,
+        coordinates,
+        coordinates_options,
+    )
+
     save_geometry(
         unit=unit,
         path=geometry_path(outdir, io_backend),
@@ -1014,6 +1147,7 @@ def lv_ellipsoid(
         f0=f0,
         s0=s0,
         n0=n0,
+        coordinates=coordinate_fields,
     )
     return Geometry(
         unit=unit,
@@ -1027,6 +1161,7 @@ def lv_ellipsoid(
         s0=s0,
         n0=n0,
         info=info,
+        coordinates=coordinate_fields,
     )
 
 
@@ -2489,6 +2624,8 @@ def from_volume(
     cell_names: Mapping[int, str] | None = None,
     fibers: Mapping[str, str] | None = None,
     fields: Mapping[str, Mapping[str, Any]] | None = None,
+    coordinates: typing.Sequence[str] | None = None,
+    coordinates_options: dict[str, dict] | None = None,
 ) -> Geometry:
     """A geometry from a tetrahedral volume mesh and labelled boundary surfaces, e.g. a patient
     mesh made with another tool.
@@ -2550,6 +2687,16 @@ def from_volume(
     unit : str | None, optional
         Unit of the coordinates, one of "m", "cm" or "mm", which the geometry file
         records, by default None: no unit is recorded, and ``geox check`` reports that
+    coordinates : Sequence[str], optional
+        Ventricular coordinates to compute with cardiac-coordinates and save with the
+        geometry (``Geometry.coordinates``): ``"cobiveco"`` (CobivecoX with the four valve
+        planes, Cobiveco on a flat base; biventricular meshes only) and/or ``"uvc"`` (UVC,
+        biventricular or LV-only). On a closed geometry they are computed on the wall and are
+        0 inside the cavities. See :mod:`cardiac_geometries.coordinates`. By default none
+    coordinates_options : dict[str, dict] | None, optional
+        Per method, keyword arguments of its ``compute`` in cardiac-coordinates, e.g.
+        ``{"uvc": {"septum_point": [0, 1, 0]}}``; ``"markers"`` replaces the markers. By
+        default None
 
     Returns
     -------
@@ -2568,6 +2715,7 @@ def from_volume(
     if (surfaces is None) == (rule is None):
         raise ValueError("Give exactly one of surfaces and rule")
     _check_volume_data(cell_tags, cell_names, fibers, fields, create_fibers)
+    coordinates = check_methods(coordinates)
     outdir = Path(outdir)
     with on_rank0(comm) as active:
         if active:
@@ -2684,29 +2832,29 @@ def from_volume(
             (outdir / "markers.json").write_text(json.dumps(markers, default=utils.json_serial))
             (outdir / "info.json").write_text(json.dumps(info, default=utils.json_serial))
 
+    if create_fibers and fiber_method == "doste":
+        doste_markers(markers)  # a clear error without the valves
+    angles: dict[str, typing.Any] = {
+        "alpha_endo_lv": fiber_angle_endo,
+        "alpha_epi_lv": fiber_angle_epi,
+    }
+    if fiber_method == "ldrb":
+        angles |= {"beta_endo_lv": 0, "beta_epi_lv": 0}
+    created, coordinate_fields = _ldrb_fibers_and_coordinates(
+        mesh,
+        ffun,
+        cfun,
+        markers,
+        coordinates,
+        coordinates_options,
+        create_fibers=create_fibers,
+        fiber_method=fiber_method,
+        fiber_space=fiber_space,
+        petsc_options=petsc_options,
+        **angles,
+    )
     if create_fibers:
-        from .fibers import ldrb_fibers
-
-        if fiber_method == "doste":
-            doste_markers(markers)  # a clear error without the valves
-        angles: dict[str, typing.Any] = {
-            "alpha_endo_lv": fiber_angle_endo,
-            "alpha_epi_lv": fiber_angle_epi,
-        }
-        if fiber_method == "ldrb":
-            angles |= {"beta_endo_lv": 0, "beta_epi_lv": 0}
-        with dolfinx.common.Timer(TIMER_FIBERS):
-            _, microstructure = ldrb_fibers(
-                mesh=mesh,
-                ffun=ffun,
-                cfun=cfun,
-                markers=markers,
-                fiber_method=fiber_method,
-                fiber_space=fiber_space,
-                petsc_options=petsc_options,
-                **angles,
-            )
-        microstructure_fibers = microstructure._asdict()
+        microstructure_fibers = created
 
     with dolfinx.common.Timer(TIMER_SAVE):
         save_geometry(
@@ -2724,6 +2872,7 @@ def from_volume(
             n0=microstructure_fibers.get("n0", None),
             additional_data=additional_data,
             additional_data_info=additional_data_info,
+            coordinates=coordinate_fields,
         )
     return Geometry(
         unit=unit,
@@ -2739,4 +2888,5 @@ def from_volume(
         info=info,
         additional_data=additional_data,
         additional_data_info=additional_data_info,
+        coordinates=coordinate_fields,
     )

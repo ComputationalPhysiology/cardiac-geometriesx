@@ -10,6 +10,7 @@ import numpy as np
 import ufl
 
 from . import check as _check
+from .coordinates import description, field_name
 from .geometry import IO_BACKEND_SUFFIXES, Geometry
 from .standard import FIBER_NAMES
 
@@ -104,6 +105,12 @@ def summarize(geometry: Geometry, path: Path | None = None) -> dict[str, Any]:
     fields = {
         name: _field(comm, data, geometry.additional_data_info.get(name, {}))
         for name, data in geometry.additional_data.items()
+    }
+    # The coordinates, under their saved names
+    fields |= {
+        field_name(method, name): _field(comm, f, {"description": description(method, name)})
+        for method, coordinate_fields in geometry.coordinates.items()
+        for name, f in coordinate_fields.items()
     }
     suffix = Path(path).suffix if path is not None else None
     backend = {v: k for k, v in IO_BACKEND_SUFFIXES.items()}.get(suffix) if suffix else None

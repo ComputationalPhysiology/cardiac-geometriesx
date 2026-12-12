@@ -307,7 +307,7 @@ else:
     figure = plotter.screenshot("aha_segments_ukb.png")
 
 # The same segments are also available from Python for any UKB BiV mesh, given the landmarks, with
-# `cardiac_geometries.aha.biv_aha`, and from the command line with `geo ukb --aha`
+# `cardiac_coordinates.aha.biv_aha`, and from the command line with `geo ukb --aha`
 
 # ## RV regions (Zhong et al. 2012)
 # With `rv_regions=True` (together with `aha=True`) the RV is also divided, into the 15 regions of
@@ -378,5 +378,5 @@ if not pyvista.OFF_SCREEN:
 else:
     figure = plotter.screenshot("rv_regions_ukb.png")
 
-# The same regions are available from Python with `cardiac_geometries.aha.biv_regions`, and from
+# The same regions are available from Python with `cardiac_coordinates.aha.biv_regions`, and from
 # the command line with `geo ukb --aha --rv-regions [--rv-septum-fraction 0.5]`

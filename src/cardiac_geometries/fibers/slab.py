@@ -5,6 +5,7 @@ import numpy as np
 
 from ..utils import space_from_string
 from . import utils
+from .utils import endo_epi_laplace
 
 
 def compute_system(
@@ -157,7 +158,7 @@ def create_microstructure(
     endo_marker = markers["Y0"][0]
     epi_marker = markers["Y1"][0]
 
-    t = utils.laplace(
+    t = endo_epi_laplace(
         mesh,
         ffun,
         endo_marker=endo_marker,

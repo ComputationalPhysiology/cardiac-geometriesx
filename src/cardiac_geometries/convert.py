@@ -330,6 +330,7 @@ def convert(
         additional_data=additional_data,
         additional_data_info=additional_data_info,
         unit=unit,
+        coordinates=geo.coordinates,
         electrodes=electrodes,
     )
     problems = check(result)

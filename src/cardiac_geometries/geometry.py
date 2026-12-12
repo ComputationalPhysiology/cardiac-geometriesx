@@ -17,6 +17,7 @@ import numpy as np
 import ufl
 
 from . import utils
+from .coordinates import description, field_name
 from .metadata import FORMAT, FormatError, read_metadata, write_metadata
 from .standard import FIBER_NAMES
 
@@ -185,6 +186,7 @@ def save_geometry(
     backend: str | None = None,
     unit: str | None = None,
     additional_data_info: dict[str, dict[str, Any]] | None = None,
+    coordinates: dict[str, dict[str, dolfinx.fem.Function]] | None = None,
     electrodes: Mapping[str, Sequence[float]] | None = None,
 ) -> None:
     """Save a geometry to `path` as one io4dolfinx file of format 1.
@@ -196,6 +198,12 @@ def save_geometry(
     Nothing is written beside the file. The metadata's copy of `info` records
     the version of cardiac-geometriesx that wrote the file as ``cardiac_geometry_version``,
     replacing any earlier value; `info` itself is not changed.
+
+    `coordinates` (per method, its fields by name; see :mod:`cardiac_geometries.coordinates`)
+    are written as additional data named ``<method>_<field>``, each with a ``description``, and
+    the metadata lists them under ``coordinates`` as ``{method: [field, ...]}``, which
+    :meth:`Geometry.from_file` reads to tell them from the other additional data. A name that
+    is also a key of `additional_data` raises `ValueError`.
 
     Deleted first, on rank 0: any file at `path`, and the JSON files that a format-0 file of
     the same stem kept beside it (``markers_<stem>.json``, ``info_<stem>.json``,
@@ -211,6 +219,9 @@ def save_geometry(
     path = Path(path)
     backend = check_io_backend(backend or infer_io_backend(path))
     comm = mesh.comm
+    additional_data, additional_data_info, coordinates_map = _with_coordinates(
+        additional_data, additional_data_info, coordinates
+    )
 
     # A failure here on rank 0 is raised on every rank, which would otherwise wait for it
     with utils.on_rank0(comm) as active:
@@ -279,22 +290,73 @@ def save_geometry(
         if electrodes
         else {}
     )
-    write_metadata(
-        path,
-        comm,
-        {
-            "format": FORMAT,
-            "unit": unit,
-            "markers": markers or {},
-            "microstructure": microstructure,
-            "additional_data": additional_data_attributes,
-            **electrode_entry,
-            # The version that wrote the file, which a reader of a later format names
-            "info": {**(info or {}), "cardiac_geometry_version": version("cardiac-geometriesx")},
-        },
-        backend,
-    )
+    document: dict[str, Any] = {
+        "format": FORMAT,
+        "unit": unit,
+        "markers": markers or {},
+        "microstructure": microstructure,
+        "additional_data": additional_data_attributes,
+        **electrode_entry,
+        # The version that wrote the file, which a reader of a later format names
+        "info": {**(info or {}), "cardiac_geometry_version": version("cardiac-geometriesx")},
+    }
+    if coordinates_map:
+        # Optional, so a file without coordinates is the same as before it existed, and a
+        # reader that does not know the key reads the fields as additional data
+        document["coordinates"] = coordinates_map
+    write_metadata(path, comm, document, backend)
     comm.barrier()
+
+
+def _with_coordinates(
+    additional_data: dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function] | None,
+    additional_data_info: dict[str, dict[str, Any]] | None,
+    coordinates: dict[str, dict[str, dolfinx.fem.Function]] | None,
+) -> tuple[
+    dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function],
+    dict[str, dict[str, Any]],
+    dict[str, list[str]],
+]:
+    """`additional_data` and `additional_data_info` with the fields of `coordinates` added as
+    ``<method>_<field>``, and the ``{method: [field, ...]}`` that the metadata lists."""
+    data = dict(additional_data or {})
+    data_info = dict(additional_data_info or {})
+    listed: dict[str, list[str]] = {}
+    for method, fields in (coordinates or {}).items():
+        listed[method] = list(fields)
+        for name, f in fields.items():
+            key = field_name(method, name)
+            if key in data:
+                raise ValueError(
+                    f"The coordinate field {name!r} of {method!r} is saved as {key!r}, which is "
+                    "also a name in additional_data"
+                )
+            data[key] = f
+            data_info[key] = {"description": description(method, name)}
+    return data, data_info, listed
+
+
+def _split_coordinates(
+    listed: dict[str, list[str]],
+    additional_data: dict[str, dolfinx.mesh.MeshTags | dolfinx.fem.Function],
+    additional_data_info: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, dolfinx.fem.Function]]:
+    """Move the fields that the metadata's ``coordinates`` lists (`listed`) out of
+    `additional_data` and `additional_data_info`, and return them per method."""
+    coordinates: dict[str, dict[str, dolfinx.fem.Function]] = {}
+    for method, names in listed.items():
+        coordinates[method] = {}
+        for name in names:
+            key = field_name(method, name)
+            f = additional_data.pop(key, None)
+            additional_data_info.pop(key, None)
+            if not isinstance(f, dolfinx.fem.Function):
+                raise KeyError(
+                    f"The metadata lists the coordinate field {name!r} of {method!r}, but the "
+                    f"file holds no function {key!r}: the file is corrupt"
+                )
+            coordinates[method][name] = f
+    return coordinates
 
 
 def _rotate_additional_data(
@@ -352,6 +414,11 @@ class Geometry:
     additional_data_info: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: The format of the file the geometry was read from, 0 or 1; None in memory.
     file_format: int | None = None
+    #: Ventricular coordinates from cardiac-coordinates: per method (``"cobiveco"``,
+    #: ``"uvc"``), its fields by the package's names (e.g. ``ab``, ``tm``; ``z``, ``rho``), as
+    #: P1 Functions on `mesh`. Empty when none were computed or saved. See
+    #: :mod:`cardiac_geometries.coordinates`.
+    coordinates: dict[str, dict[str, dolfinx.fem.Function]] = field(default_factory=dict)
     #: Electrode positions, name to ``[x, y, z]`` in `unit`.
     electrodes: dict[str, list[float]] = field(default_factory=dict)
 
@@ -386,6 +453,7 @@ class Geometry:
             backend=backend,
             unit=self.unit,
             additional_data_info=self.additional_data_info,
+            coordinates=self.coordinates,
             electrodes=self.electrodes,
         )
 
@@ -660,6 +728,7 @@ class Geometry:
             info = _read_json(info_path(path), comm)
             microstructure = _read_json(microstructure_path(path), comm)
             additional_data_attributes = _read_json(additional_data_path(path), comm)
+            coordinates_listed: dict[str, list[str]] = {}
             electrodes: dict[str, list[float]] = {}
         else:
             file_format = document["format"]
@@ -681,6 +750,8 @@ class Geometry:
             markers = document["markers"]
             microstructure = document["microstructure"]
             additional_data_attributes = document["additional_data"]
+            # Absent in a file without coordinates, and in the files of 0.24.0
+            coordinates_listed = document.get("coordinates", {})
             electrodes = document.get("electrodes", {})
 
         mesh = io4dolfinx.read_mesh(
@@ -725,6 +796,7 @@ class Geometry:
         additional_data, additional_data_info = _read_additional_data(
             additional_data_attributes, path, mesh, backend
         )
+        coordinates = _split_coordinates(coordinates_listed, additional_data, additional_data_info)
 
         return cls(
             mesh=mesh,
@@ -741,6 +813,7 @@ class Geometry:
             unit=unit,
             additional_data_info=additional_data_info,
             file_format=file_format,
+            coordinates=coordinates,
             electrodes=electrodes,
         )
 
@@ -933,7 +1006,6 @@ class Geometry:
                 "rotate carries tags, scalar fields, 3-vector fields and 3 x 3 tensor fields "
                 f"of point values: dropping {', '.join(map(repr, dropped))}"
             )
-
         return Geometry(
             mesh=mesh_rotated,
             markers=self.markers,
@@ -954,4 +1026,6 @@ class Geometry:
                 name: (R_matrix @ np.asarray(p, dtype=float)).tolist()
                 for name, p in self.electrodes.items()
             },
+            # scalar fields of the position in the heart, which a rotation does not change
+            coordinates=self.coordinates,
         )

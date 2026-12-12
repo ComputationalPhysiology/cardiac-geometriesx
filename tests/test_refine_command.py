@@ -348,3 +348,16 @@ def test_refine_runs_again_onto_an_existing_bp(src, folder):
         assert res.exit_code == 0, res.output
     assert out.is_dir()
     assert Geometry.from_file(comm, out).info["mesh_refinement"]["levels"] == 1
+
+
+def test_refine_drops_the_coordinates_with_a_warning(biv, caplog):
+    """The coordinates are computed again on the refined mesh, as the fibers are."""
+    from cardiac_geometries.refine import refine_geometry
+
+    geo = Geometry(mesh=biv.mesh, markers=biv.markers, cfun=biv.cfun, ffun=biv.ffun)
+    z = dolfinx.fem.Function(dolfinx.fem.functionspace(geo.mesh, ("Lagrange", 1)), name="z")
+    geo.coordinates = {"uvc": {"z": z}}
+    with caplog.at_level(logging.WARNING):
+        refined = refine_geometry(geo, 1)
+    assert refined.coordinates == {}
+    assert "ventricular coordinates" in caplog.text and "'uvc'" in caplog.text

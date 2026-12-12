@@ -5,6 +5,7 @@ import numpy as np
 
 from ..utils import space_from_string
 from . import utils
+from .utils import endo_epi_laplace
 
 
 def mu_theta(
@@ -280,7 +281,7 @@ def create_microstructure(
     where a planar Laplace problem is not the axisymmetric one.
     """
     if transmural == "laplace":
-        t = utils.laplace(
+        t = endo_epi_laplace(
             mesh,
             ffun,
             endo_marker=markers["ENDO"][0],

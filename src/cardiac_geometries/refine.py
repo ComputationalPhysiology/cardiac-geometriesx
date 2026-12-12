@@ -8,8 +8,9 @@ cell on its parent's rank) and carries over:
 * a continuous P1 field (any block size), interpolated from the parent mesh;
 * a DG0 field, each child cell taking its parent's value.
 
-Anything else is refused unless it is dropped. The fibers are not carried (they are computed
-again on the refined mesh), and edge and vertex tags are dropped, with their markers.
+Anything else is refused unless it is dropped. The fibers and the ventricular coordinates are not
+carried (they are computed again on the refined mesh; interpolated, they would differ from that),
+and edge and vertex tags are dropped, with their markers.
 """
 
 import logging
@@ -188,6 +189,11 @@ def refine_geometry(geometry: Geometry, levels: int, drop: Sequence[str] = ()) -
         fields = new_fields
         mesh = new_mesh
 
+    if geometry.coordinates:
+        logger.warning(
+            "refine does not carry the ventricular coordinates (compute them again on the "
+            f"refined mesh): dropping {', '.join(map(repr, geometry.coordinates))}"
+        )
     info = dict(geometry.info)
     info.pop("fibers", None)  # the fibers are not carried, so neither is how they were made
     # A geometry refined before records its levels and drops: the total is recorded
