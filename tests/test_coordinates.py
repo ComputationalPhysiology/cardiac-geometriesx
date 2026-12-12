@@ -393,7 +393,7 @@ def test_cli_coordinates_option_values():
     assert cli.split_coordinates(()) == ()
     res = CliRunner().invoke(cli.lv_ellipsoid, ["unused", "--coordinates", "uvc,foo"])
     assert res.exit_code == 2
-    assert "unknown method 'foo'" in res.output
+    assert "Unknown coordinate method 'foo'" in res.output
 
 
 def test_no_coordinates_no_warning(tmp_path_factory):
@@ -677,6 +677,7 @@ def test_ldrb_fibers_rejects_coordinates_with_cavities(monkeypatch):
     the submesh is made."""
     from types import SimpleNamespace
 
+    import cardiac_geometries.coordinates
     import cardiac_geometries.fibers as fibers
 
     mesh = dolfinx.mesh.create_unit_cube(COMM, 2, 2, 2)
@@ -694,6 +695,6 @@ def test_ldrb_fibers_rejects_coordinates_with_cavities(monkeypatch):
     def no_submesh(*args, **kwargs):
         raise AssertionError("the wall submesh is made before the coordinates are rejected")
 
-    monkeypatch.setattr(fibers, "extract_submesh", no_submesh)
+    monkeypatch.setattr(cardiac_geometries.coordinates, "extract_submesh", no_submesh)
     with pytest.raises(ValueError, match="meshed cavities"):
         fibers.ldrb_fibers(mesh, ffun, markers, cfun, coordinates=SimpleNamespace(mesh=mesh))

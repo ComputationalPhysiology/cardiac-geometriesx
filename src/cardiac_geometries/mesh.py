@@ -19,7 +19,7 @@ from structlog import get_logger
 
 from . import utils
 from .coordinates import (
-    _FIBER_LAPLACE,
+    Domain,
     _compute_coordinates,
     _geometry_domain,
     check_methods,
@@ -203,7 +203,7 @@ def _ldrb_fibers_and_coordinates(
 
     No Laplace problem is solved twice: with ``"cobiveco"`` in `methods`, the Cobiveco
     computation also solves the fiber method's Laplace problems (``fiber_methods``, see
-    :data:`~cardiac_geometries.coordinates._FIBER_LAPLACE`), on the same mesh object as the
+    :data:`~cardiac_geometries.fibers.FIBER_METHODS`), on the same mesh object as the
     fibers (the ``Wall`` submesh of a closed geometry, `_geometry_domain`), and the fibers take
     them from its result. Where the result lacks them (Doste needs CobivecoX, which plain
     Cobiveco is not), or where the installed fenicsx-ldrb does not take ``coordinates`` (its
@@ -212,13 +212,16 @@ def _ldrb_fibers_and_coordinates(
     fibers: dict[str, dolfinx.fem.Function] = {}
     fields: dict[str, dict[str, dolfinx.fem.Function]] = {}
     results: dict[str, typing.Any] = {}
-    domain = None
-    laplace = _FIBER_LAPLACE.get(fiber_method)  # None: _ldrb_fibers raises the error
+    domain: Domain | None = None
+    if create_fibers:
+        from .fibers import check_fiber_method
+
+        laplace = check_fiber_method(fiber_method).laplace
     if methods:
         if ffun is None:
             raise ValueError("Coordinates need the facet tags of the mesh")
         fiber_methods: tuple[str, ...] = ()
-        if create_fibers and "cobiveco" in methods and laplace is not None:
+        if create_fibers and "cobiveco" in methods:
             from .fibers import _log_no_coordinates, ldrb_takes_coordinates
 
             if ldrb_takes_coordinates(fiber_method):
@@ -521,8 +524,9 @@ def ukb(
         raise ValueError("Clipping is only supported for the 'biv' geometry")
     if fiber_method is None:
         fiber_method = "ldrb" if clipped else "doste"
-    if fiber_method not in ("ldrb", "doste"):
-        raise ValueError(f"Unknown fiber method {fiber_method!r}, expected 'ldrb' or 'doste'")
+    from .fibers import check_fiber_method
+
+    check_fiber_method(fiber_method)
     if clipped and fiber_method == "doste":
         raise ValueError("The 'doste' fiber method needs the outflow tracts, use 'ldrb'")
     if aha and (geometry != "biv" or clipped):

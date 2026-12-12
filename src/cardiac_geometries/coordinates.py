@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 import dolfinx
 import numpy as np
@@ -26,10 +26,6 @@ logger = logging.getLogger(__name__)
 
 #: The coordinate methods, in the order of the documentation.
 METHODS: tuple[str, ...] = ("cobiveco", "uvc")
-
-# The name in cardiac-coordinates (``fiber_methods`` of `cardiac_coordinates.compute`) of the
-# Laplace solutions of each fiber method of fenicsx-ldrb.
-_FIBER_LAPLACE: dict[str, str] = {"ldrb": "bayer", "doste": "doste"}
 
 #: What each coordinate field is, for the ``description`` of the saved field; the package's
 #: documentation (``cardiac_coordinates.Coordinates`` and ``cardiac_coordinates.uvc.UVC``) has
@@ -107,12 +103,24 @@ def is_closed(markers: dict[str, tuple[int, int]]) -> bool:
     return any(name.endswith("_CAVITY") for name in markers)
 
 
+class Domain(NamedTuple):
+    """The mesh the coordinates and the rule-based fibers of a geometry are computed on: the
+    geometry's mesh itself, or the ``Wall`` submesh of a closed geometry."""
+
+    #: the mesh
+    mesh: dolfinx.mesh.Mesh
+    #: its facet tags
+    ffun: dolfinx.mesh.MeshTags | None
+    #: for a submesh, the parent cell of each of its cells; None for the geometry's mesh
+    parent_cells: npt.NDArray[np.int32] | None
+
+
 def _geometry_domain(
     mesh: dolfinx.mesh.Mesh,
-    ffun: dolfinx.mesh.MeshTags,
+    ffun: dolfinx.mesh.MeshTags | None,
     cfun: dolfinx.mesh.MeshTags | None,
     markers: dict[str, tuple[int, int]],
-) -> tuple[dolfinx.mesh.Mesh, dolfinx.mesh.MeshTags, npt.NDArray[np.int32] | None]:
+) -> Domain:
     """The mesh the coordinates and the rule-based fibers of a geometry are computed on.
     Collective.
 
@@ -128,12 +136,13 @@ def _geometry_domain(
         For a closed geometry without cell tags or a ``Wall`` marker.
     """
     if not is_closed(markers):
-        return mesh, ffun, None
-    if cfun is None or "Wall" not in markers:
+        return Domain(mesh, ffun, None)
+    if cfun is None or ffun is None or "Wall" not in markers:
         raise ValueError(
-            "A closed geometry (with *_CAVITY markers) needs the cell tags and a 'Wall' marker"
+            "A closed geometry (with *_CAVITY markers) needs the cell tags, the facet tags and "
+            "a 'Wall' marker"
         )
-    return extract_submesh(mesh, cfun, ffun, [markers["Wall"][0]])
+    return Domain(*extract_submesh(mesh, cfun, ffun, [markers["Wall"][0]]))
 
 
 def _cobiveco_fiber_methods(
@@ -251,7 +260,7 @@ def _compute_coordinates(
     methods: Sequence[str],
     options: dict[str, dict] | None,
     fiber_methods: Sequence[str],
-    domain: tuple[dolfinx.mesh.Mesh, dolfinx.mesh.MeshTags, npt.NDArray[np.int32] | None],
+    domain: Domain,
 ) -> tuple[dict[str, dict[str, dolfinx.fem.Function]], dict[str, Any]]:
     """:func:`compute_coordinates` on `domain`, from :func:`_geometry_domain`, so that the
     fibers can be computed on the same mesh object (`cardiac_geometries.mesh`)."""
@@ -270,15 +279,16 @@ def _compute_coordinates(
         if rv_endo not in cobiveco_options.get("markers", package_markers):
             raise ValueError("Cobiveco needs a biventricular mesh; use 'uvc'")
 
-    domain_mesh, domain_ffun, parent_cells = domain
+    parent_cells = domain.parent_cells
+    assert domain.ffun is not None  # the facet tags of a geometry with coordinates
 
     fields: dict[str, dict[str, dolfinx.fem.Function]] = {}
     results: dict[str, Any] = {}
     for method in methods:
         result = _compute_method(
             method,
-            domain_mesh,
-            domain_ffun,
+            domain.mesh,
+            domain.ffun,
             package_markers,
             options.get(method, {}),
             fiber_methods if method == "cobiveco" else (),

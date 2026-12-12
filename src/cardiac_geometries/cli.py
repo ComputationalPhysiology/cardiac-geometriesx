@@ -11,7 +11,7 @@ import dolfinx
 import rich_click as click
 
 from . import mesh
-from .coordinates import METHODS as COORDINATE_METHODS
+from .coordinates import check_methods
 from .geometry import DEFAULT_IO_BACKEND, IO_BACKENDS, find_geometry_file, geometry_path
 from .metadata import UNITS
 from .standard import CELLTYPE_SPACES
@@ -52,13 +52,10 @@ def split_coordinates(values: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def _coordinates_callback(ctx, param, value: tuple[str, ...]) -> tuple[str, ...]:
-    methods = split_coordinates(value)
-    unknown = [m for m in methods if m not in COORDINATE_METHODS]
-    if unknown:
-        raise click.BadParameter(
-            f"unknown method {unknown[0]!r}; expected {', '.join(COORDINATE_METHODS)}"
-        )
-    return methods
+    try:
+        return check_methods(split_coordinates(value))
+    except ValueError as e:
+        raise click.BadParameter(str(e)) from e
 
 
 coordinates_option = click.option(

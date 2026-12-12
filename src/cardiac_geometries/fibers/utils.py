@@ -8,19 +8,10 @@ import dolfinx
 import io4dolfinx
 import numpy as np
 
+# cardiac-coordinates solves the Laplace problem; without it, the copy in `_fallback` (see
+# `_compat`)
+from .._compat import FALLBACK, endo_epi_laplace
 from ..utils import element2array, json_serial
-
-# cardiac-coordinates solves the Laplace problem; without it (an optional dependency until it is
-# on conda-forge) a copy of its function, from cardiac-coordinates 0.1.0.
-try:
-    from cardiac_coordinates.fiber_laplace import endo_epi_laplace
-
-    #: whether the fallback is used (cardiac-coordinates is not installed)
-    FALLBACK = False
-except ImportError:
-    from .._fallback import endo_epi_laplace  # type: ignore[no-redef]
-
-    FALLBACK = True
 
 
 class Microstructure(NamedTuple):

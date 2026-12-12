@@ -10,17 +10,9 @@ cardiac-coordinates is on conda-forge."""
 import functools
 import warnings
 
-# cardiac-coordinates computes the regions; without it (an optional dependency until it is on
-# conda-forge) a copy of its functions, from cardiac-coordinates 0.1.0.
-try:
-    from cardiac_coordinates import aha as _aha
-
-    #: whether the fallback is used (cardiac-coordinates is not installed)
-    FALLBACK = False
-except ImportError:
-    from . import _fallback as _aha  # type: ignore[no-redef]
-
-    FALLBACK = True
+# cardiac-coordinates computes the regions; without it, the copy in `_fallback` (see `_compat`)
+from ._compat import FALLBACK
+from ._compat import aha as _aha
 
 LEVEL_NAMES = _aha.LEVEL_NAMES
 LVOT_TAG = _aha.LVOT_TAG
