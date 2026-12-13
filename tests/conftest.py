@@ -184,7 +184,75 @@ def write_format0(path: Path, geometry: Geometry) -> None:
     mesh.comm.barrier()
 
 
-def _compare_geometry_files(a: Path, b: Path, ignore_info: tuple[str, ...]) -> None:
+#: Two coordinates closer than this are the same (the partitions of two runs round differently).
+COORDINATE_TOLERANCE = 1e-10
+#: Two function values closer than this are the same: the iterative Laplace solves of the fibers
+#: end ~1e-8 apart on different partitions.
+FUNCTION_TOLERANCE = 1e-7
+
+
+def _entity_order(points: np.ndarray, topology: np.ndarray, values=None):
+    """The order of the entities `topology` (rows of vertex indices into `points`) by their
+    vertices' coordinates, the vertices of each sorted: an order that does not depend on how
+    the file numbers its nodes and cells. Ties go by `values`. Returns the order and the
+    vertex coordinates of each entity, as written (not sorted), in that order."""
+    coordinates = points[topology]  # (entities, vertices, gdim)
+    rounded = np.round(coordinates, 8)
+    corners = np.sort(rounded.view([("", rounded.dtype)] * rounded.shape[2]), axis=1)
+    key = corners.view(rounded.dtype).reshape(len(topology), topology.shape[1] * points.shape[1])
+    columns = list(key.T[::-1]) if values is None else [values, *key.T[::-1]]
+    order = np.lexsort(columns)
+    return order, coordinates[order]
+
+
+def _partition_free_datasets(datasets: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """The datasets of an io4dolfinx geometry file in a form that does not depend on how the
+    mesh was partitioned when it was written: on more than one rank, each run reads and
+    partitions the mesh on its own, and the file's node and cell order follows the partition.
+
+    The nodes are sorted by their coordinates; each cell is its vertices' coordinates, the
+    cells in the order of :func:`_entity_order`; a function is the values of each cell's dofs
+    in that cell order (each dofmap row holds a cell's dofs, in the cell order of the
+    topology); a tag is its entities' vertex coordinates and its values, sorted alike. The
+    cell permutations follow the global vertex numbering, which the partition sets, so they
+    are left out, as are the dofmaps, whose content the per-cell values replace. Datasets
+    outside the mesh are kept as they are."""
+    out = dict(datasets)
+    points_names = [n for n in datasets if n.startswith("mesh/") and n.endswith("/Points")]
+    assert len(points_names) == 1, f"one mesh/<step>/Points expected: {points_names}"
+    points = datasets[points_names[0]]
+    topology = datasets["mesh/Topology"]
+    order, cells = _entity_order(points, topology)
+    out[points_names[0]] = points[np.lexsort(np.round(points, 8).T[::-1])]
+    out["mesh/Topology"] = cells
+    out.pop("mesh/CellPermutations", None)
+
+    for name in [n for n in datasets if n.startswith("mesh/functions/")]:
+        function, _, rest = name.removeprefix("mesh/functions/").partition("/")
+        prefix = f"mesh/functions/{function}/"
+        if rest in ("dofmap", "dofmap_offsets"):
+            out.pop(name)
+        elif rest.endswith("/array"):
+            offsets = datasets[prefix + "dofmap_offsets"]
+            per_cell = np.diff(offsets)
+            assert len(per_cell) == len(topology) and np.all(per_cell == per_cell[0]), name
+            dofs = datasets[prefix + "dofmap"].reshape(len(topology), per_cell[0])
+            out[name] = datasets[name][dofs][order]
+
+    for name in [n for n in datasets if n.startswith("mesh/tags/") and n.endswith("/Values")]:
+        tag = name.removesuffix("/Values")
+        values = datasets[name]
+        tag_order, entities = _entity_order(points, datasets[f"{tag}/Topology"], values)
+        out[f"{tag}/Topology"] = entities
+        out[name] = values[tag_order]
+    return out
+
+
+def _compare_geometry_files(
+    a: Path, b: Path, ignore_info: tuple[str, ...], partitioned: bool = False
+) -> None:
+    """See :func:`assert_same_geometry_files`; `partitioned` compares the mesh datasets with
+    :func:`_partition_free_datasets` and the tolerances above instead of exactly."""
     import h5py
 
     from cardiac_geometries.metadata import GROUP, KEY, decode
@@ -214,7 +282,17 @@ def _compare_geometry_files(a: Path, b: Path, ignore_info: tuple[str, ...]) -> N
         assert sorted(da) == sorted(db), f"datasets differ: {sorted(set(da) ^ set(db))}"
         for name in sorted(da):
             assert da[name].dtype == db[name].dtype, f"{name}: {da[name].dtype} != {db[name].dtype}"
-            assert np.array_equal(da[name], db[name]), f"the dataset {name} differs"
+            assert da[name].shape == db[name].shape, f"{name}: {da[name].shape} != {db[name].shape}"
+        if partitioned:
+            da, db = _partition_free_datasets(da), _partition_free_datasets(db)
+        for name in sorted(da):
+            if not partitioned or da[name].dtype.kind != "f":
+                same = np.array_equal(da[name], db[name])
+            else:
+                functions = name.startswith("mesh/functions/")
+                tolerance = FUNCTION_TOLERANCE if functions else COORDINATE_TOLERANCE
+                same = np.allclose(da[name], db[name], rtol=0, atol=tolerance)
+            assert same, f"the dataset {name} differs"
         assert sorted(aa) == sorted(ab), f"attributes differ: {sorted(set(aa) ^ set(ab))}"
         for key in sorted(aa):
             assert aa[key].dtype == ab[key].dtype and np.array_equal(aa[key], ab[key]), key
@@ -222,8 +300,23 @@ def _compare_geometry_files(a: Path, b: Path, ignore_info: tuple[str, ...]) -> N
     for metadata in (ma, mb):
         for key in ignore_info:
             metadata["info"].pop(key, None)
+    tolerance = COORDINATE_TOLERANCE if partitioned else 0.0
     for key in sorted(set(ma) | set(mb)):
-        assert ma.get(key) == mb.get(key), f"metadata {key!r}: {ma.get(key)} != {mb.get(key)}"
+        same = _same_metadata(ma.get(key), mb.get(key), tolerance)
+        assert same, f"metadata {key!r}: {ma.get(key)} != {mb.get(key)}"
+
+
+def _same_metadata(a, b, tolerance: float) -> bool:
+    """Whether the metadata values `a` and `b` are equal, floats to `tolerance`: on more than
+    one rank a value computed from the mesh, such as the rotation matrix from the base normal,
+    sums the partition's terms in its own order."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_same_metadata(a[k], b[k], tolerance) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_same_metadata(x, y, tolerance) for x, y in zip(a, b))
+    if isinstance(a, float) and isinstance(b, float):
+        return abs(a - b) <= tolerance
+    return a == b
 
 
 def assert_same_geometry_files(
@@ -232,13 +325,18 @@ def assert_same_geometry_files(
     """Assert that the h5py geometry files `a` and `b` hold the same data: the same dataset
     names, every dataset equal with the same dtype, the same attributes but the metadata
     attribute, and equal metadata documents once the keys `ignore_info` are removed from their
-    ``info``. Compared on rank 0, after a barrier; every rank raises if they differ."""
+    ``info``. Compared on rank 0, after a barrier; every rank raises if they differ.
+
+    On more than one rank, the files of two runs number their nodes and cells by the
+    partition each run made: the mesh datasets are then compared by geometry
+    (:func:`_partition_free_datasets`), the coordinates to :data:`COORDINATE_TOLERANCE` and
+    the function values to :data:`FUNCTION_TOLERANCE`, without the cell permutations."""
     comm = MPI.COMM_WORLD
     comm.barrier()
     error: str | None = None
     if comm.rank == 0:
         try:
-            _compare_geometry_files(Path(a), Path(b), tuple(ignore_info))
+            _compare_geometry_files(Path(a), Path(b), tuple(ignore_info), comm.size > 1)
         except AssertionError as e:
             error = str(e) or "the files differ"
         except Exception as e:  # raised on every rank, so that none waits at the bcast

@@ -28,7 +28,7 @@ dependencies = [
     "structlog",
     "cardiac-geometries-core>=1.6.0",
     "rich-click",
-    "io4dolfinx>=1.5.1",
+    "io4dolfinx>=2.4.0",
     "scifem",
     "scipy",
     "toml",
@@ -39,6 +39,12 @@ file = "README.md"
 content-type = "text/markdown"
 
 [project.optional-dependencies]
+# The regions and the analytic-fiber Laplace solve; without it, a copy of its functions
+# (cardiac_geometries._fallback) is used. Optional until cardiac-coordinates is on conda-forge.
+# Needed for the ventricular coordinates (`coordinates=`, `--coordinates`).
+coordinates = [
+    "cardiac-coordinates>=0.1.0",
+]
 pyvista = [
     "pyvista",
 ]
@@ -62,18 +68,19 @@ docs = [
     "vtk>=9.5.0",
     "trame-vuetify",
     "ipywidgets",
-    "fenicsx-ldrb>=0.3.0",
+    "fenicsx-ldrb>=0.6.0",  # lower bound (the release with `coordinates=`) is set at release
     "ukb-atlas>=2.2.1",
     "sphinx-codeautolink",
     "sphinx-copybutton",
 ]
 test = [
+    "cardiac-coordinates>=0.1.0",
     "pyvista",
     "pre-commit",
     "pytest",
     "pytest-cov",
     "ukb-atlas[pyvista]>=2.2.1",
-    "fenicsx-ldrb>=0.3.0",
+    "fenicsx-ldrb>=0.3.0",  # lower bound (the release with `coordinates=`) is set at release
 ]
 gui = [
     "streamlit",
@@ -81,7 +88,7 @@ gui = [
     "pyvista[all]>=0.43.0",
     "trame-vuetify",
     "ipywidgets",
-    "fenicsx-ldrb>=0.3.0",
+    "fenicsx-ldrb>=0.3.0",  # lower bound (the release with `coordinates=`) is set at release
 
 ]
 all = [

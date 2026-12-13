@@ -46,6 +46,11 @@ API Reference
     :inherited-members:
 
 
+.. automodule:: cardiac_geometries.coordinates
+    :members:
+    :inherited-members:
+
+
 .. automodule:: cardiac_geometries.metadata
     :members:
     :inherited-members:

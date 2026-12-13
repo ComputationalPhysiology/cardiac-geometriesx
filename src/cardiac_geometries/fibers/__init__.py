@@ -1,15 +1,19 @@
+import functools
 import inspect
 import logging
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import dolfinx
 
-from ..utils import extract_submesh, transfer_to_parent
+from ..coordinates import Domain, _geometry_domain, is_closed
+from ..utils import transfer_to_parent
 from . import cylinder, lv_ellipsoid, slab, utils
 from .utils import Microstructure
 
 if TYPE_CHECKING:
+    from cardiac_coordinates import Coordinates
+
     from ..geometry import Geometry
 
 __all__ = ["lv_ellipsoid", "slab", "cylinder", "utils", "Microstructure"]
@@ -30,6 +34,62 @@ _DOSTE_ARGUMENTS = {
 }
 
 
+class FiberMethod(NamedTuple):
+    """A rule-based fiber method of fenicsx-ldrb."""
+
+    #: the function of fenicsx-ldrb that computes the fibers
+    function: str
+    #: the name of its Laplace solutions in cardiac-coordinates (``fiber_methods`` of
+    #: :func:`cardiac_coordinates.compute`)
+    laplace: str
+
+
+#: The fiber methods: Bayer et al. (2012) and Doste et al. (2019, for outflow tracts)
+FIBER_METHODS: dict[str, FiberMethod] = {
+    "ldrb": FiberMethod(function="dolfinx_ldrb", laplace="bayer"),
+    "doste": FiberMethod(function="dolfinx_doste", laplace="doste"),
+}
+
+
+def check_fiber_method(fiber_method: str) -> FiberMethod:
+    """The :class:`FiberMethod` `fiber_method`; `ValueError` for one not in
+    :data:`FIBER_METHODS`."""
+    try:
+        return FIBER_METHODS[fiber_method]
+    except KeyError:
+        expected = " or ".join(repr(name) for name in FIBER_METHODS)
+        raise ValueError(f"Unknown fiber method {fiber_method!r}, expected {expected}") from None
+
+
+@functools.cache
+def _takes_coordinates(function) -> bool:
+    """Whether `function` (`ldrb.dolfinx_ldrb` or `ldrb.dolfinx_doste`) has a ``coordinates``
+    parameter; checked once per function."""
+    return "coordinates" in inspect.signature(function).parameters
+
+
+def ldrb_takes_coordinates(fiber_method: str) -> bool:
+    """Whether the installed fenicsx-ldrb takes the Laplace solutions of cardiac-coordinates
+    (the ``coordinates`` argument) for `fiber_method` ("ldrb" or "doste"). Releases before that
+    argument solve their own Laplace problems; False also without fenicsx-ldrb or for another
+    method."""
+    try:
+        import ldrb
+    except ImportError:
+        return False
+    method = FIBER_METHODS.get(fiber_method)
+    return method is not None and _takes_coordinates(getattr(ldrb, method.function))
+
+
+def _log_no_coordinates(comm) -> None:
+    """Say (on rank 0) that the installed fenicsx-ldrb solves its own Laplace problems."""
+    if comm.rank == 0:
+        logger.info(
+            "The installed fenicsx-ldrb does not take coordinates; the fibers solve their own "
+            "Laplace problems"
+        )
+
+
 def ldrb_fibers(
     mesh: dolfinx.mesh.Mesh,
     ffun: dolfinx.mesh.MeshTags | None,
@@ -37,6 +97,7 @@ def ldrb_fibers(
     cfun: dolfinx.mesh.MeshTags | None = None,
     clipped: bool = False,
     fiber_method: str = "ldrb",
+    coordinates: Coordinates | None = None,
     **kwargs,
 ):
     """Create fibers with a Laplace-Dirichlet rule-based method from fenicsx-ldrb.
@@ -50,12 +111,49 @@ def ldrb_fibers(
     ``*_CAVITY``, e.g. the closed UKB geometries), the fibers are computed on
     the wall (marked ``Wall``) only, and are zero in the cavities.
 
+    `coordinates` is a :class:`cardiac_coordinates.Coordinates` whose Laplace
+    solutions the fibers use instead of solving their own (the ``coordinates``
+    argument of `ldrb.dolfinx_ldrb` and `ldrb.dolfinx_doste`): computed with
+    ``fiber_methods=("bayer",)`` for "ldrb" and ``("doste",)`` for "doste",
+    on the mesh object the fibers are computed on: `mesh` itself, as only a
+    geometry without cavities allows here (the generators pass the wall submesh
+    of a closed geometry themselves).
+    If the installed fenicsx-ldrb does not take ``coordinates`` (releases
+    before it did), the fibers solve their own Laplace problems and
+    `coordinates` is not used (logged on rank 0).
+
+    Raises
+    ------
+    ValueError
+        If `coordinates` are passed for a geometry with meshed cavities (and the
+        installed fenicsx-ldrb takes them).
+
     Returns
     -------
     tuple[ldrb.io.LDRBOutput | ldrb.io.DosteOutput, Microstructure]
         The output from fenicsx-ldrb, on the mesh it was computed on (the wall
         for geometries with cavities), and the fibers on `mesh`.
     """
+    return _ldrb_fibers(
+        mesh, ffun, markers, cfun, clipped, fiber_method, coordinates, None, **kwargs
+    )
+
+
+def _ldrb_fibers(
+    mesh: dolfinx.mesh.Mesh,
+    ffun: dolfinx.mesh.MeshTags | None,
+    markers: dict[str, tuple[int, int]],
+    cfun: dolfinx.mesh.MeshTags | None,
+    clipped: bool,
+    fiber_method: str,
+    coordinates: Coordinates | None,
+    domain: Domain | None,
+    **kwargs,
+):
+    """:func:`ldrb_fibers` on `domain` (`cardiac_geometries.coordinates._geometry_domain`), the
+    mesh object `coordinates` were computed on. With `domain` None it is made here; unlike
+    `_geometry_domain`, a closed geometry without cell or facet tags is then not an error: the
+    fibers are computed on the whole mesh."""
     try:
         import ldrb
     except ImportError as ex:
@@ -67,13 +165,21 @@ def ldrb_fibers(
 
     from ..mesh import doste_markers, transform_markers
 
+    check_fiber_method(fiber_method)
+    if coordinates is not None and not ldrb_takes_coordinates(fiber_method):
+        _log_no_coordinates(mesh.comm)
+        coordinates = None
+    # Only with coordinates, so fenicsx-ldrb's call stays the same without them
+    reuse = {} if coordinates is None else {"coordinates": coordinates}
     if fiber_method == "ldrb":
         method_markers = transform_markers(markers, clipped=clipped)
 
         def compute(mesh, ffun):
-            return ldrb.dolfinx_ldrb(mesh=mesh, ffun=ffun, markers=method_markers, **kwargs)
+            return ldrb.dolfinx_ldrb(
+                mesh=mesh, ffun=ffun, markers=method_markers, **reuse, **kwargs
+            )
 
-    elif fiber_method == "doste":
+    else:  # "doste"
         method_markers = doste_markers(markers)
         # Skip arguments that only the method of Bayer et al. or other mesh types take
         parameters = inspect.signature(ldrb.dolfinx_doste).parameters
@@ -84,18 +190,31 @@ def ldrb_fibers(
                 doste_kwargs[name] = value
 
         def compute(mesh, ffun):
-            return ldrb.dolfinx_doste(mesh=mesh, ffun=ffun, markers=method_markers, **doste_kwargs)
+            return ldrb.dolfinx_doste(
+                mesh=mesh,
+                ffun=ffun,
+                markers=method_markers,
+                **reuse,
+                **doste_kwargs,
+            )
 
-    else:
-        raise ValueError(f"Unknown fiber method {fiber_method!r}, expected 'ldrb' or 'doste'")
-
-    has_cavities = any(name.endswith("_CAVITY") for name in markers)
-    if not has_cavities or cfun is None or ffun is None:
-        system = compute(mesh, ffun)
+    if domain is None:
+        if not is_closed(markers) or cfun is None or ffun is None:
+            domain = Domain(mesh, ffun, None)
+        elif coordinates is not None:
+            raise ValueError(
+                "coordinates cannot be passed for a geometry with meshed cavities: the fibers "
+                "are computed on a wall submesh made here, not on the mesh the coordinates were "
+                "computed on. Pass coordinates=None, or use coordinates= of the mesh functions "
+                "(e.g. cardiac_geometries.mesh.ukb), which compute both on the same wall submesh"
+            )
+        else:
+            domain = _geometry_domain(mesh, ffun, cfun, markers)
+    system = compute(domain.mesh, domain.ffun)
+    parent_cells = domain.parent_cells
+    if parent_cells is None:
         return system, Microstructure(f0=system.f0, s0=system.s0, n0=system.n0)
 
-    wall, wall_ffun, parent_cells = extract_submesh(mesh, cfun, ffun, [markers["Wall"][0]])
-    system = compute(wall, wall_ffun)
     V = dolfinx.fem.functionspace(mesh, system.f0.function_space.ufl_element())
     return system, Microstructure(
         f0=transfer_to_parent(system.f0, V, parent_cells),
