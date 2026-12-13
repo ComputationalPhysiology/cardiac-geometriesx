@@ -630,6 +630,13 @@ def test_ukb_command_reports_a_refusal_without_a_traceback(tmp_path: Path):
     assert "scale needs unit" in res.output
 
 
+def _all_nodes(mesh, scale: float = 1.0) -> np.ndarray:
+    """The owned geometry nodes of every rank (times `scale`), sorted lexicographically."""
+    n = mesh.geometry.index_map().size_local
+    x = np.concatenate(mesh.comm.allgather(scale * mesh.geometry.x[:n]))
+    return x[np.lexsort(x.T[::-1])]
+
+
 @pytest.mark.skipif(not HAS_UKB, reason="UKB atlas is not installed")
 def test_ukb_scale_and_unit(tmp_path: Path):
     from cardiac_geometries import mesh
@@ -644,7 +651,9 @@ def test_ukb_scale_and_unit(tmp_path: Path):
     second = mesh.ukb(path, reuse_mesh=True, scale=1e-3, unit="m", **kwargs)
     assert second.unit == "m"
     assert second.info["scale"] == 1e-3
-    assert np.array_equal(second.mesh.geometry.x, 1e-3 * first.mesh.geometry.x)
+    # Each call reads and partitions the mesh on its own, so on more than one rank the nodes
+    # of a rank may differ: compare all the nodes, sorted
+    assert np.array_equal(_all_nodes(second.mesh), _all_nodes(first.mesh, scale=1e-3))
     saved = Geometry.from_file(comm, path / "geometry.h5")
     assert saved.unit == "m"
     # The file is read back in its own node order: compare the extent

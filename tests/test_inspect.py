@@ -135,10 +135,15 @@ def test_a_rank_with_no_cells():
     def everything_to_rank_0(comm_, nparts, graph, *rest):
         return dolfinx.cpp.graph.AdjacencyList_int32(np.zeros(graph.num_nodes, dtype=np.int32))
 
-    part = dolfinx.mesh.create_cell_partitioner(
-        everything_to_rank_0, dolfinx.mesh.GhostMode.none, 2
+    if hasattr(dolfinx.mesh, "create_cell_partitioner"):  # dolfinx < 0.12
+        part = dolfinx.mesh.create_cell_partitioner(
+            everything_to_rank_0, dolfinx.mesh.GhostMode.none, 2
+        )
+    else:  # dolfinx >= 0.12 takes the graph partitioning function itself
+        part = everything_to_rank_0
+    mesh = dolfinx.mesh.create_unit_cube(
+        comm, 3, 3, 3, ghost_mode=dolfinx.mesh.GhostMode.none, partitioner=part
     )
-    mesh = dolfinx.mesh.create_unit_cube(comm, 3, 3, 3, partitioner=part)
     if comm.rank > 0:
         assert mesh.topology.index_map(3).size_local == 0
         assert mesh.topology.index_map(0).size_local == 0
