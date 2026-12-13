@@ -650,6 +650,10 @@ class Geometry:
             info.pop("outdir", None)
             if outdir is not None:
                 info["outdir"] = str(outdir)
+            if info.get("mesh_type") == "lv_ellipsoid":
+                # Before 0.26 the fibers of lv_ellipsoid took their transmural coordinate from a
+                # Laplace solution, and the info did not record it: keep that for such geometries
+                info.setdefault("fiber_transmural", "laplace")
             from .fibers import generate_fibers
 
             f0, s0, n0 = generate_fibers(

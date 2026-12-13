@@ -19,6 +19,7 @@ from click.testing import CliRunner
 from cardiac_geometries import cli, mesh
 from cardiac_geometries.fibers import generate_fibers
 from cardiac_geometries.fibers.lv_ellipsoid import create_microstructure
+from cardiac_geometries.geometry import Geometry
 
 RADII = dict(r_short_endo=7.0, r_short_epi=10.0, r_long_endo=17.0, r_long_epi=20.0)
 #: Land et al. (2015), problem 3
@@ -125,3 +126,32 @@ def test_cli_refuses_an_unknown_transmural_coordinate(tmp_path):
     )
     assert res.exit_code != 0
     assert "fiber-transmural" in res.output
+
+
+@pytest.mark.parametrize("transmural", ["analytic", "laplace"])
+def test_refine_keeps_the_recorded_transmural_coordinate(transmural, tmp_path):
+    folder = _folder(tmp_path, f"lv_refine_{transmural}")
+    mesh.lv_ellipsoid(
+        folder, create_fibers=True, psize_ref=3.0, fiber_transmural=transmural, **RADII, **ANGLES
+    )
+    geo = Geometry.from_file(MPI.COMM_WORLD, folder / "geometry.h5")
+    assert geo.info["fiber_transmural"] == transmural
+    refined = geo.refine(n=1)
+    expected = _microstructure(refined, transmural)
+    assert _max_difference(refined.f0, expected.f0) < 1e-12
+
+
+def test_refine_a_geometry_from_before_the_option_uses_the_laplace_coordinate(tmp_path):
+    """A geometry saved before 0.26 records no fiber_transmural: its fibers came from the
+    Laplace coordinate, and refining it keeps them so."""
+    folder = _folder(tmp_path, "lv_refine_old")
+    mesh.lv_ellipsoid(
+        folder, create_fibers=True, psize_ref=3.0, fiber_transmural="laplace", **RADII, **ANGLES
+    )
+    geo = Geometry.from_file(MPI.COMM_WORLD, folder / "geometry.h5")
+    del geo.info["fiber_transmural"]
+    refined = geo.refine(n=1)
+    laplace = _microstructure(refined, "laplace")
+    analytic = _microstructure(refined, "analytic")
+    assert _max_difference(refined.f0, laplace.f0) < 1e-12
+    assert _max_difference(refined.f0, analytic.f0) > 0.1
