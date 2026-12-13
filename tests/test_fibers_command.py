@@ -145,7 +145,9 @@ def test_fibers_reads_old_and_standard_names(biv, tmp_path):
     xb, vb = _by_position(b)
     distance, index = cKDTree(xb).query(xa)
     assert distance.max() < 1e-9
-    np.testing.assert_allclose(va, vb[index], atol=1e-10)
+    # Each file is read and partitioned on its own: on more than one rank the partitions may
+    # differ, and the iterative Laplace solves then agree to their tolerance only (~1e-9)
+    np.testing.assert_allclose(va, vb[index], atol=1e-7)
 
 
 def test_angles_refuse_an_unknown_key():

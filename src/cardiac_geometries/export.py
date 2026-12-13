@@ -61,6 +61,8 @@ def export(geometry: Geometry, outdir: Path) -> list[Path]:
     - ``markers.json``: the legend of the tags.
 
     MeshTags in ``additional_data`` are not exported, only Functions.
+    The coordinates (``Geometry.coordinates``) are exported as functions too, under their
+    saved names ``<method>_<field>``.
 
     Raises
     ------
@@ -108,6 +110,9 @@ def export(geometry: Geometry, outdir: Path) -> list[Path]:
     for name, data in geometry.additional_data.items():
         if isinstance(data, dolfinx.fem.Function):
             functions[name] = data
+    for fields in geometry.coordinates.values():
+        for u in fields.values():
+            functions[u.name] = u
 
     others: dict[str, tuple[dolfinx.fem.Function, str]] = {}
     for name, u in functions.items():

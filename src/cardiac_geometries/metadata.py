@@ -3,7 +3,9 @@
 A geometry file is an io4dolfinx file holding the mesh, its tags, the fibers and the fields.
 Since format 1 it also holds one attribute group, :data:`GROUP`, with one attribute,
 :data:`KEY`: a JSON document whose top-level keys are ``format``, ``unit``, ``markers``,
-``microstructure``, ``additional_data`` and ``info``. The document is stored as its UTF-8 bytes
+``microstructure``, ``additional_data`` and ``info``, and, optionally, ``coordinates`` (which
+fields of ``additional_data`` are ventricular coordinates, see
+:mod:`cardiac_geometries.coordinates`). The document is stored as its UTF-8 bytes
 in a ``uint8`` array, since that is the form both the h5py and the adios2 backends store (adios2
 refuses a string attribute).
 

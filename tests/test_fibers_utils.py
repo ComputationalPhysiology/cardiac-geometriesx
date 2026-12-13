@@ -2,6 +2,7 @@ from mpi4py import MPI
 
 import dolfinx
 import numpy as np
+from deprecation import deprecated
 
 from cardiac_geometries.fibers import utils
 
@@ -16,7 +17,8 @@ def test_laplace_is_iterative_with_exact_boundary_values():
     values = np.concatenate([np.full(len(left), 1), np.full(len(right), 2)]).astype(np.int32)
     order = np.argsort(facets)
     ffun = dolfinx.mesh.meshtags(mesh, fdim, facets[order], values[order])
-    t = utils.laplace(mesh, ffun, endo_marker=1, epi_marker=2, function_space="P_1")
+    with deprecated():
+        t = utils.laplace(mesh, ffun, endo_marker=1, epi_marker=2, function_space="P_1")
     x = t.function_space.tabulate_dof_coordinates()[:, 0]
     n = t.function_space.dofmap.index_map.size_local
     assert np.all(t.x.array[:n][np.isclose(x[:n], 0.0)] == 0.0)

@@ -282,3 +282,15 @@ def test_rotate_drops_a_field_it_cannot_rotate(generated, caplog):
         rotated = geo.rotate(target_normal=[1.0, 0.0, 0.0], base_marker="BASE")
     assert rotated.additional_data == {}
     assert "'edge'" in caplog.text
+
+
+def test_rotate_carries_the_coordinates(generated):
+    """The ventricular coordinates are scalar fields of the position in the heart, which a
+    rotation does not change: carried as they are."""
+    geo = Geometry.from_file(comm, generated["biv"])
+    z = dolfinx.fem.Function(dolfinx.fem.functionspace(geo.mesh, ("Lagrange", 1)), name="z")
+    z.x.array[:] = np.arange(len(z.x.array), dtype=float)
+    geo.coordinates = {"uvc": {"z": z}}
+    rotated = geo.rotate(target_normal=[1.0, 0.0, 0.0], base_marker="BASE")
+    assert list(rotated.coordinates) == ["uvc"]
+    np.testing.assert_array_equal(rotated.coordinates["uvc"]["z"].x.array, z.x.array)
