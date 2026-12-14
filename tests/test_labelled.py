@@ -393,18 +393,52 @@ def test_from_volume_records_stage_timers(shell, tmp_path):
     assert [timer_count(name) - b for name, b in zip(stages, before)] == [1] * len(stages)
 
 
-def test_from_volume_passes_petsc_options(shell, tmp_path):
-    # One unpreconditioned CG iteration cannot converge: the error shows the options reached PETSc
+def _exhaust_petsc_error(comm):
+    """A solve that cannot converge, with ksp_error_if_not_converged: PETSc raises for that option
+    only once per process and afterwards returns silently, as after an earlier failing test."""
+    from petsc4py import PETSc
+
+    import dolfinx.fem.petsc
+    import ufl
+
+    mesh = dolfinx.mesh.create_unit_cube(comm, 4, 4, 4)
+    V = dolfinx.fem.functionspace(mesh, ("Lagrange", 1))
+    u, v = ufl.TrialFunction(V), ufl.TestFunction(V)
+    problem = dolfinx.fem.petsc.LinearProblem(
+        ufl.inner(ufl.grad(u), ufl.grad(v)) * ufl.dx + u * v * ufl.dx,
+        v * ufl.dx,
+        petsc_options={
+            "ksp_type": "cg",
+            "pc_type": "none",
+            "ksp_max_it": 1,
+            "ksp_error_if_not_converged": True,
+        },
+        petsc_options_prefix="exhaust_petsc_error_",
+    )
+    try:
+        problem.solve()
+    except PETSc.Error:
+        pass
+
+
+@pytest.mark.parametrize("earlier_petsc_error", [False, True])
+def test_from_volume_passes_petsc_options(shell, tmp_path, earlier_petsc_error):
+    # One unpreconditioned CG iteration cannot converge: the error shows the options reached PETSc.
+    # PETSc raises for ksp_error_if_not_converged only once per process, so after an earlier
+    # failing solve in the same test run the solve returns and the package raises SolveError
+    # (a RuntimeError) from the convergence reason instead.
     from petsc4py import PETSc
 
     volume, surfaces, _ = shell
+    if earlier_petsc_error:
+        _exhaust_petsc_error(MPI.COMM_WORLD)
     impossible = {
         "ksp_type": "cg",
         "pc_type": "none",
         "ksp_max_it": 1,
         "ksp_error_if_not_converged": True,
     }
-    with pytest.raises(PETSc.Error):
+    with pytest.raises((PETSc.Error, RuntimeError)) as error:
         cgmesh.from_volume(
             MPI.COMM_WORLD.bcast(tmp_path, root=0),
             volume,
@@ -413,6 +447,8 @@ def test_from_volume_passes_petsc_options(shell, tmp_path):
             create_fibers=True,
             petsc_options=impossible,
         )
+    if not isinstance(error.value, PETSc.Error):
+        assert "did not converge" in str(error.value)
 
 
 # --- cell regions, fibers and fields from the volume's own data (Task 9) ---
