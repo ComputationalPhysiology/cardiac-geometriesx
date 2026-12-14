@@ -63,6 +63,15 @@ or if you just want to create a mesh and exit you can run the command line inter
 docker run --rm -v $PWD:/home/shared -w /home/shared -it ghcr.io/computationalphysiology/cardiac-geometriesx:latest geox lv-ellipsoid --create-fibers lv-mesh --fiber-space P_2
 ```
 
+## Breaking changes
+
+Since 0.26, the fibers of `lv_ellipsoid` vary the fiber angle in the ellipsoid's own transmural coordinate,
+as in the benchmark of Land et al. (2015), rather than in a Laplace solution between ENDO and EPI. The fibers
+differ from those of earlier versions, most near the apex. To get the earlier fibers, pass
+`fiber_transmural="laplace"` (`--fiber-transmural laplace` on the command line). The choice is recorded in the
+geometry's info, and `Geometry.refine` keeps it. A geometry saved by an earlier version records no choice, and
+refining it keeps its Laplace fibers.
+
 ## Deprecations
 
 The regions of the myocardium (the AHA segments, the RV regions and the transventricular coordinate) and the

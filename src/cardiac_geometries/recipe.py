@@ -75,6 +75,7 @@ GENERATOR_FIBER_KEYS: tuple[str, ...] = (
     "fiber_space",
     "fiber_method",
     "fiber_angles",
+    "fiber_transmural",
 )
 #: The parameters of a generator that :func:`build` sets, which a recipe does not give.
 BUILD_KEYS: tuple[str, ...] = ("outdir", "comm", "io_backend", "verbose", "reuse_mesh")
