@@ -11,9 +11,18 @@ import subprocess
 import sys
 from pathlib import Path
 
+from mpi4py import MPI
+
+import pytest
+
 SRC = Path(__file__).resolve().parents[1] / "src" / "cardiac_geometries"
 
 
+@pytest.mark.skipif(
+    MPI.COMM_WORLD.size > 1,
+    reason="a child process inherits the MPI launcher's environment and fails in MPI_Init; "
+    "test_type_checking_names_are_not_evaluated_at_runtime covers the import under MPI",
+)
 def test_package_imports_in_a_fresh_interpreter():
     """Catches the failure on Python 3.12 and 3.13 (a fresh process, so nothing is imported yet)."""
     code = (
