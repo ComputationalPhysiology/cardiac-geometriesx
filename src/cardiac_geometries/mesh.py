@@ -37,6 +37,7 @@ __version__ = meta["Version"]
 logger = get_logger()
 
 UKB_GEOMETRIES = ("biv", "biv-closed", "lv", "lv-closed")
+UKB_HEX_GEOMETRIES = ("biv", "lv")
 
 # Names of the dolfinx timers around the stages of ukb and from_volume (see
 # dolfinx.common.timing); the fibers stage contains fenicsx-ldrb's own timers
@@ -168,7 +169,10 @@ REUSE_KEYS = (
     "geometry",
     "use_burns",
     "score",
+    "cell_type",
 )
+# The value of a REUSE_KEYS entry that an older info.json does not have
+REUSE_DEFAULTS = {"cell_type": "tetrahedron"}
 
 
 def _coordinates(
@@ -297,9 +301,9 @@ def _reuse_error(outdir: Path, expected: dict, aha: bool) -> tuple[str, str] | N
             )
     info = json.loads((outdir / "info.json").read_text())
     differ = [
-        f"{key}: {info.get(key)!r} in info.json, {expected[key]!r} now"
+        f"{key}: {info.get(key, REUSE_DEFAULTS.get(key))!r} in info.json, {expected[key]!r} now"
         for key in REUSE_KEYS
-        if info.get(key) != expected[key]
+        if info.get(key, REUSE_DEFAULTS.get(key)) != expected[key]
     ]
     if differ:
         return (
@@ -378,6 +382,7 @@ def ukb(
     scale: float = 1.0,
     unit: str | None = None,
     fiber_angles: Mapping[str, Any] | None = None,
+    cell_type: str = "tetrahedron",
 ) -> Geometry:
     """Create a mesh from the UK-Biobank atlas using
     the ukb-atlas package.
@@ -419,6 +424,11 @@ def ukb(
     order : int, optional
         Order of the mesh elements. With order higher than one the elements
         are curved to follow the boundaries, by default 1
+    cell_type : str, optional
+        "tetrahedron" or "hexahedron". Hexahedra are ukb-atlas's native hexahedral meshes,
+        for the "biv" and "lv" geometries (also clipped), up to order 2; see
+        ``docs/hexahedral.md`` for what works on them. `char_length_max` and
+        `char_length_min` apply to tetrahedra only. By default "tetrahedron"
     comm : MPI.Comm, optional
         MPI communicator, by default MPI.COMM_WORLD
     ghost_mode : dolfinx.mesh.GhostMode, optional
@@ -529,6 +539,13 @@ def ukb(
     if geometry not in UKB_GEOMETRIES:
         raise ValueError(f"Unknown geometry {geometry!r}, expected one of {UKB_GEOMETRIES}")
     coordinates = check_methods(coordinates)
+    utils.mesh_options(cell_type, order=order)
+    _check_hex_options(cell_type, coordinates)
+    if utils.is_hexahedral(cell_type) and geometry not in UKB_HEX_GEOMETRIES:
+        raise ValueError(
+            "hexahedral meshes are supported for the 'biv' and 'lv' geometries (also clipped), "
+            f"not {geometry!r}"
+        )
     if clipped and geometry != "biv":
         raise ValueError("Clipping is only supported for the 'biv' geometry")
     if fiber_method is None:
@@ -576,6 +593,7 @@ def ukb(
                 geometry=geometry,
                 use_burns=use_burns,
                 score=score,
+                cell_type=cell_type,
             ),
             aha=aha,
             comm=comm,
@@ -619,6 +637,8 @@ def ukb(
                     if clipped:
                         ukb.cli.main(["clip", str(outdir), "--case", case, "--smooth"])
                         mesh_args.append("--clipped")
+                    if utils.is_hexahedral(cell_type):
+                        mesh_args.extend(["--cell-type", "hex"])
 
                     ukb.cli.main(mesh_args)
     outdir = Path(outdir)
@@ -643,6 +663,7 @@ def ukb(
         "cardiac_geometry_version": __version__,
         "mesh_type": "ukb",
         "order": order,
+        "cell_type": cell_type,
         "geometry": geometry,
         "fiber_method": fiber_method,
         "refine": refine,
