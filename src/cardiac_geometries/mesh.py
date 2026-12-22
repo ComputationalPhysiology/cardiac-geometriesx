@@ -1451,13 +1451,15 @@ def slab_dolfinx(
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    cell_type: str = "tetrahedron",
 ) -> utils.GMshGeometry:
     _check_unit(unit)
+    utils.mesh_options(cell_type)
     mesh = dolfinx.mesh.create_box(
         comm,
         [[0.0, 0.0, 0.0], [lx, ly, lz]],
         [int(lx / dx), int(ly / dx), int(lz / dx)],
-        dolfinx.mesh.CellType.tetrahedron,
+        dolfinx.mesh.CellType[cell_type],
         ghost_mode=ghost_mode,
     )
     mesh.name = "Mesh"
@@ -1598,6 +1600,10 @@ def slab(
     opts = utils.mesh_options(cell_type, mesh_backend, order, tdim=3)
     if use_dolfinx and order != 1:
         raise ValueError("Meshes of higher order are only supported with gmsh (use_dolfinx=False)")
+    if use_dolfinx:
+        if mesh_backend is not None:
+            raise ValueError("mesh_backend does not apply to use_dolfinx=True")
+        opts["mesh_backend"] = None
 
     outdir = Path(outdir)
     mesh_name = outdir / "slab.msh"
@@ -1653,6 +1659,7 @@ def slab(
             ghost_mode=ghost_mode,
             io_backend=io_backend,
             unit=unit,
+            cell_type=cell_type,
         )
 
     else:

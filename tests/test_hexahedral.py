@@ -114,3 +114,36 @@ def test_hex_coordinates_raise(name, outdir: Path):
     with pytest.raises(ValueError, match="hexahedra need cardiac-coordinates"):
         getattr(mesh, name)(outdir, coordinates=("uvc",), cell_type="hexahedron")
     assert not list(outdir.glob("*.msh"))
+
+
+def _global_cells(geometry) -> int:
+    im = geometry.mesh.topology.index_map(geometry.mesh.topology.dim)
+    return im.size_global
+
+
+def test_slab_dolfinx_hex(outdir: Path):
+    geometry = mesh.slab(outdir / "hex", use_dolfinx=True, cell_type="hexahedron", dx=1.0)
+    assert geometry.mesh.topology.cell_name() == "hexahedron"
+    assert _global_cells(geometry) == 20 * 7 * 3
+    _assert_unit(geometry.f0)
+    tets = mesh.slab(outdir / "tet", use_dolfinx=True, dx=1.0)
+    assert tets.mesh.topology.cell_name() == "tetrahedron"
+    assert (
+        geometry.markers
+        == tets.markers
+        == {
+            "X0": (1, 2),
+            "X1": (2, 2),
+            "Y0": (3, 2),
+            "Y1": (4, 2),
+            "Z0": (5, 2),
+            "Z1": (6, 2),
+        }
+    )
+    assert _info(outdir / "hex")["cell_type"] == "hexahedron"
+    assert _info(outdir / "hex")["mesh_backend"] is None
+
+
+def test_slab_dolfinx_mesh_backend_raises(outdir: Path):
+    with pytest.raises(ValueError, match="mesh_backend does not apply to use_dolfinx=True"):
+        mesh.slab(outdir, use_dolfinx=True, mesh_backend="numpy")
