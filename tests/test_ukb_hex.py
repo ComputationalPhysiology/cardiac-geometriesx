@@ -104,3 +104,14 @@ def test_ukb_hex_doste(tmp_path):
     geo = mesh.ukb(shared_path(tmp_path), create_fibers=True, **HEX)
     assert geo.info["fiber_method"] == "doste"
     _assert_unit(geo.f0)
+
+
+def test_cli_ukb_hex(tmp_path):
+    from click.testing import CliRunner
+
+    from cardiac_geometries import cli
+
+    path = shared_path(tmp_path)
+    res = CliRunner().invoke(cli.ukb, [str(path), "--cell-type", "hex", "--fiber-method", "ldrb"])
+    assert res.exit_code == 0, res.output
+    assert json.loads((path / "info.json").read_text())["cell_type"] == "hexahedron"

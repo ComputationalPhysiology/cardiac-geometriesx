@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from typing import Any
 
@@ -688,3 +689,54 @@ def test_ukb_ldrb_angles(tmp_path: Path):
     geo = Geometry.from_file(comm, out / "geometry.h5")
     assert geo.f0 is not None
     assert geo.info["fiber_angles"] == load_ldrb_angles(angles_file)
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        cli.slab,
+        cli.lv_ellipsoid,
+        cli.lv_ellipsoid_2D,
+        cli.biv_ellipsoid,
+        cli.cylinder,
+        cli.cylinder_elliptical,
+        cli.cylinder_D_shaped,
+        cli.cylinder_racetrack,
+    ],
+    ids=[
+        "slab",
+        "lv_ellipsoid",
+        "lv_ellipsoid_2D",
+        "biv_ellipsoid",
+        "cylinder",
+        "cylinder_elliptical",
+        "cylinder_D_shaped",
+        "cylinder_racetrack",
+    ],
+)
+def test_script_hex(script, tmp_path: Path):
+    comm = MPI.COMM_WORLD
+    path = comm.bcast(tmp_path, root=0)
+    res = CliRunner().invoke(script, [path.as_posix(), "--cell-type", "hex"])
+    assert res.exit_code == 0, res.output
+    geo = Geometry.from_file(comm, path / "geometry.h5")
+    expected = "quadrilateral" if script is cli.lv_ellipsoid_2D else "hexahedron"
+    assert geo.mesh.topology.cell_name() == expected
+    assert json.loads((path / "info.json").read_text())["cell_type"] == "hexahedron"
+
+
+def test_script_mesh_backend(tmp_path: Path):
+    comm = MPI.COMM_WORLD
+    path = comm.bcast(tmp_path, root=0)
+    res = CliRunner().invoke(cli.slab, [path.as_posix(), "--mesh-backend", "numpy"])
+    assert res.exit_code == 0, res.output
+    info = json.loads((path / "info.json").read_text())
+    assert info["mesh_backend"] == "numpy"
+    assert info["cell_type"] == "tetrahedron"
+
+
+def test_script_hex_order_3(tmp_path: Path):
+    path = MPI.COMM_WORLD.bcast(tmp_path, root=0)
+    res = CliRunner().invoke(cli.slab, [path.as_posix(), "--cell-type", "hex", "--order", "3"])
+    assert res.exit_code != 0
+    assert "order 3 is not supported for hexahedra" in str(res.exception)

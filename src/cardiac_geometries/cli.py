@@ -133,6 +133,34 @@ def unit_option(default: str | None = None, required: bool = False):
     )
 
 
+CELL_TYPE_NAMES = {"tet": "tetrahedron", "hex": "hexahedron"}
+
+
+def cell_type_option(command):
+    """The ``--cell-type`` option: tetrahedra (the default) or native hexahedra."""
+    return click.option(
+        "--cell-type",
+        "cell_type",
+        default="tet",
+        type=click.Choice(list(CELL_TYPE_NAMES)),
+        callback=lambda ctx, param, value: CELL_TYPE_NAMES[value],
+        help="Cell type of the mesh: tetrahedra or hexahedra (quadrilaterals in 2D)",
+        show_default=True,
+    )(command)
+
+
+def mesh_backend_option(command):
+    """The ``--mesh-backend`` option: the mesh generator of cardiac-geometries-core."""
+    return click.option(
+        "--mesh-backend",
+        "mesh_backend",
+        default=None,
+        type=click.Choice(["gmsh", "numpy"]),
+        help="Mesh generator in cardiac-geometries-core (default: gmsh for tetrahedra, "
+        "core's choice for hexahedra)",
+    )(command)
+
+
 @click.group()
 @click.version_option(__version__, prog_name="cardiac_geometriesx")
 def app():
@@ -327,6 +355,7 @@ def app():
 )
 @io_backend_option
 @export_option
+@cell_type_option
 def ukb(
     outdir: Path | str,
     mode: int = -1,
@@ -353,6 +382,7 @@ def ukb(
     scale: float = 1.0,
     unit: str | None = None,
     ldrb: Path | None = None,
+    cell_type: str = "tetrahedron",
 ):
     fiber_angles = None
     if create_fibers is None:
@@ -392,6 +422,7 @@ def ukb(
             unit=unit,
             fiber_angles=fiber_angles,
             coordinates=coordinates,
+            cell_type=cell_type,
         )
     except ValueError as e:
         raise click.ClickException(str(e)) from e
@@ -644,6 +675,8 @@ def from_volume(
 @coordinates_option
 @io_backend_option
 @export_option
+@cell_type_option
+@mesh_backend_option
 def lv_ellipsoid(
     outdir: Path,
     r_short_endo: float = 7.0,
@@ -667,6 +700,8 @@ def lv_ellipsoid(
     unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
     coordinates: tuple[str, ...] = (),
+    cell_type: str = "tetrahedron",
+    mesh_backend: str | None = None,
 ):
     outdir = Path(outdir)
     outdir.mkdir(exist_ok=True)
@@ -694,6 +729,8 @@ def lv_ellipsoid(
         unit=unit,
         io_backend=io_backend,
         coordinates=coordinates,
+        cell_type=cell_type,
+        mesh_backend=mesh_backend,
     )
 
 
@@ -820,6 +857,8 @@ def lv_ellipsoid(
 @unit_option("mm")
 @io_backend_option
 @export_option
+@cell_type_option
+@mesh_backend_option
 def lv_ellipsoid_2D(
     outdir: Path,
     r_short_endo: float = 7.0,
@@ -839,6 +878,8 @@ def lv_ellipsoid_2D(
     order: int = 1,
     unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    cell_type: str = "tetrahedron",
+    mesh_backend: str | None = None,
 ):
     outdir = Path(outdir)
     outdir.mkdir(exist_ok=True)
@@ -862,6 +903,8 @@ def lv_ellipsoid_2D(
         order=order,
         unit=unit,
         io_backend=io_backend,
+        cell_type=cell_type,
+        mesh_backend=mesh_backend,
     )
 
 
@@ -1017,6 +1060,8 @@ def lv_ellipsoid_2D(
 @coordinates_option
 @io_backend_option
 @export_option
+@cell_type_option
+@mesh_backend_option
 def biv_ellipsoid(
     outdir: Path,
     char_length: float = 0.4,  # cm
@@ -1041,6 +1086,8 @@ def biv_ellipsoid(
     unit: str = "cm",
     io_backend: str = DEFAULT_IO_BACKEND,
     coordinates: tuple[str, ...] = (),
+    cell_type: str = "tetrahedron",
+    mesh_backend: str | None = None,
 ):
     init_logging(verbose=verbose)
     outdir = Path(outdir)
@@ -1070,6 +1117,8 @@ def biv_ellipsoid(
         unit=unit,
         io_backend=io_backend,
         coordinates=coordinates,
+        cell_type=cell_type,
+        mesh_backend=mesh_backend,
     )
 
 
@@ -1161,6 +1210,8 @@ def biv_ellipsoid(
 @unit_option("mm")
 @io_backend_option
 @export_option
+@cell_type_option
+@mesh_backend_option
 def slab(
     outdir: Path,
     lx: float = 20.0,
@@ -1175,6 +1226,8 @@ def slab(
     order: int = 1,
     unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    cell_type: str = "tetrahedron",
+    mesh_backend: str | None = None,
 ):
     outdir = Path(outdir)
     outdir.mkdir(exist_ok=True)
@@ -1193,6 +1246,8 @@ def slab(
         order=order,
         unit=unit,
         io_backend=io_backend,
+        cell_type=cell_type,
+        mesh_backend=mesh_backend,
     )
 
 
@@ -1412,6 +1467,8 @@ def slab_in_bath(
 @unit_option("mm")
 @io_backend_option
 @export_option
+@cell_type_option
+@mesh_backend_option
 def cylinder(
     outdir: Path,
     char_length: float = 5.0,
@@ -1428,6 +1485,8 @@ def cylinder(
     order: int = 1,
     unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    cell_type: str = "tetrahedron",
+    mesh_backend: str | None = None,
 ):
     outdir = Path(outdir)
     outdir.mkdir(exist_ok=True)
@@ -1448,6 +1507,8 @@ def cylinder(
         order=order,
         unit=unit,
         io_backend=io_backend,
+        cell_type=cell_type,
+        mesh_backend=mesh_backend,
     )
 
 
@@ -1543,6 +1604,8 @@ def cylinder(
 @unit_option("mm")
 @io_backend_option
 @export_option
+@cell_type_option
+@mesh_backend_option
 def cylinder_elliptical(
     outdir: Path,
     char_length: float = 10.0,
@@ -1558,6 +1621,8 @@ def cylinder_elliptical(
     order: int = 1,
     unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    cell_type: str = "tetrahedron",
+    mesh_backend: str | None = None,
 ):
     outdir = Path(outdir)
     outdir.mkdir(exist_ok=True)
@@ -1577,6 +1642,8 @@ def cylinder_elliptical(
         order=order,
         unit=unit,
         io_backend=io_backend,
+        cell_type=cell_type,
+        mesh_backend=mesh_backend,
     )
 
 
@@ -1689,6 +1756,8 @@ def cylinder_elliptical(
 @unit_option("mm")
 @io_backend_option
 @export_option
+@cell_type_option
+@mesh_backend_option
 def cylinder_racetrack(
     outdir: Path,
     char_length: float = 10.0,
@@ -1706,6 +1775,8 @@ def cylinder_racetrack(
     order: int = 1,
     unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    cell_type: str = "tetrahedron",
+    mesh_backend: str | None = None,
 ):
     outdir = Path(outdir)
     outdir.mkdir(exist_ok=True)
@@ -1727,6 +1798,8 @@ def cylinder_racetrack(
         order=order,
         unit=unit,
         io_backend=io_backend,
+        cell_type=cell_type,
+        mesh_backend=mesh_backend,
     )
 
 
@@ -1853,6 +1926,8 @@ def cylinder_racetrack(
 @unit_option("mm")
 @io_backend_option
 @export_option
+@cell_type_option
+@mesh_backend_option
 def cylinder_D_shaped(
     outdir: Path,
     char_length: float = 10.0,
@@ -1872,6 +1947,8 @@ def cylinder_D_shaped(
     order: int = 1,
     unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    cell_type: str = "tetrahedron",
+    mesh_backend: str | None = None,
 ):
     outdir = Path(outdir)
     outdir.mkdir(exist_ok=True)
@@ -1895,6 +1972,8 @@ def cylinder_D_shaped(
         order=order,
         unit=unit,
         io_backend=io_backend,
+        cell_type=cell_type,
+        mesh_backend=mesh_backend,
     )
 
 
