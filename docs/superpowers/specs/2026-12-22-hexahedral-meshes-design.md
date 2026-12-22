@@ -45,7 +45,7 @@ This piece makes cardiac-geometriesx (cgx) pass a cell type through to them. Eve
 - `slab_in_bath`: deprecated, unchanged.
 - Mixed tet/hex meshes.
 - Splitting tetrahedra into hexahedra, or hexahedra into tetrahedra, inside cgx. (Core already builds its numpy tets by splitting hexes; that is core's business.)
-- UVC, Cobiveco, the BiV regions and LDRB fibers on hexahedra beyond the clear errors below, unless the first task finds they already work (pieces 2 and 3).
+- UVC and Cobiveco on hexahedra (piece 3), beyond the clear error below; a full LDRB validation on hexahedra (piece 2).
 - Paper changes: they need Henrik's separate approval.
 
 ## Anti-goals
@@ -67,12 +67,17 @@ This piece makes cardiac-geometriesx (cgx) pass a cell type through to them. Eve
 - **`slab_dolfinx`** takes `cell_type` and passes `CellType.hexahedron` to `dolfinx.mesh.create_box`, with markers identical to the tet version.
 - **Clear errors on hexahedra:**
   - **UVC and Cobiveco** (`coordinates=...` on `lv_ellipsoid`, `biv_ellipsoid`, `ukb`, `from_volume`): raise a `ValueError` that names the option and says hexahedra need cardiac-coordinates support (piece 3). It is raised at argument checking, before any mesh is generated.
-  - **The BiV regions of `ukb(aha=True)`** (`biv_aha`, `biv_regions`): the first task checks whether they work on the UKB hex mesh. If they do, they are allowed and tested; if not, they raise like the coordinates. This is the same rule as for LDRB below. `lv_ellipsoid(aha=True)` is analytic and works (above).
-  - **LDRB fibers** (`biv_ellipsoid`, `ukb`, `from_volume` with `fiber_method="ldrb"`, `geox fibers`): first check whether fenicsx-ldrb 0.6 already gives valid fibers on the hex BiV and the UKB hex mesh. If it does, test it and allow it. If not, raise like the coordinates, naming LDRB and piece 2. The plan's first task settles this and records the outcome.
+  - **LDRB fibers and the BiV regions work on hexahedra (checked 2026-12-22, fenicsx-ldrb 0.6, serial and 2 ranks)**, so they are allowed and tested, not refused:
+    - `biv_ellipsoid` hex with LDRB fibers;
+    - `ukb` biv with LDRB fibers and `aha=True` (all 19 region tags);
+    - `ukb` clipped biv and `ukb` lv with LDRB fibers.
+
+    All give unit, finite fibers on hexahedra.
+- **Reuse:** `ukb(reuse_mesh=True)` compares `cell_type` too (`REUSE_KEYS`), so a tet mesh in `outdir` is never reused for a hex request, or the other way round.
 - **Higher order with hexahedra:**
   - `order=2` works where core and ukb-atlas build it;
   - `order=3` with hexahedra raises at argument checking (core's numpy backend stops at 2);
-  - refinement of order-2 hex meshes: refine the order-1 corners and place the new nodes on the order-2 geometry map, or raise if that is out of reach. That is the builder's call, recorded in the plan.
+  - refinement of order-2 hex meshes raises, as `geox refine` already does for curved tet meshes ("generate the finer mesh directly instead"); `Geometry.refine` gets the same check.
 - **Naming:** `Q_2` keeps the toolchain's meaning of a quadrature space (`utils.quads`), also on hexahedra; the docs state this next to the hex section.
 - **Behaviour of existing arguments:** keyword-only additions with today's defaults; no renames.
 - **Version:** a minor release of cgx (0.27.0). The tet defaults are unchanged, but the core 2.x cylinder markers are a visible change, and the changelog says so.
