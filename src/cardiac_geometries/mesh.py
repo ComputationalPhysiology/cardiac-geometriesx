@@ -2633,9 +2633,15 @@ def cylinder_D_shaped(
     )
 
 
-def _read_surfaces(surfaces: dict, scale: float) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-    """Read triangle surfaces (any format pyvista reads, e.g. PLY, VTP, STL) as (points,
-    triangles)."""
+# The facets of a volume's cells: their name and number of vertices
+FACET_KINDS = {"tetrahedron": ("triangle", 3), "hexahedron": ("quadrilateral", 4)}
+
+
+def _read_surfaces(
+    surfaces: dict, scale: float, faces: int = 3
+) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Read triangle (``faces=3``) or quadrilateral (``faces=4``) surfaces (any format pyvista
+    reads, e.g. PLY, VTP, STL) as (points, faces)."""
     try:
         import pyvista
     except ImportError as e:
@@ -2647,8 +2653,25 @@ def _read_surfaces(surfaces: dict, scale: float) -> dict[str, tuple[np.ndarray, 
         surface = pyvista.read(source)
         if not isinstance(surface, pyvista.PolyData):
             surface = surface.extract_surface()
-        if not surface.is_all_triangles:
-            raise ValueError(f"Surface {name!r} ({source}) is not a triangle surface")
+        kind = {3: "triangle", 4: "quadrilateral"}[faces]
+        volume = {3: "tetrahedral", 4: "hexahedral"}[faces]
+        if faces == 3:
+            ok = surface.is_all_triangles
+        else:
+            sizes = [len(f) for f in surface.irregular_faces]
+            ok = not (surface.n_lines or surface.n_verts or surface.n_strips) and all(
+                n == faces for n in sizes
+            )
+        if not ok:
+            hint = (
+                " (pyvista reads PLY files as triangles: write quadrilaterals as VTP or VTK)"
+                if faces == 4 and Path(source).suffix.lower() == ".ply"
+                else ""
+            )
+            raise ValueError(
+                f"Surface {name!r} ({source}) is not a {kind} surface, which a {volume} volume "
+                f"needs{hint}"
+            )
         out[name] = (
             np.asarray(surface.points, dtype=float) * scale,
             np.asarray(surface.regular_faces, dtype=np.int64),
@@ -2790,31 +2813,33 @@ def from_volume(
     coordinates: typing.Sequence[str] | None = None,
     coordinates_options: dict[str, dict] | None = None,
 ) -> Geometry:
-    """A geometry from a tetrahedral volume mesh and labelled boundary surfaces, e.g. a patient
-    mesh made with another tool.
+    """A geometry from a tetrahedral or hexahedral volume mesh and labelled boundary surfaces,
+    e.g. a patient mesh made with another tool.
 
-    The volume is read with io4dolfinx's pyvista backend, already distributed, and every boundary
-    facet gets exactly one marker, either from the surface meshes in ``surfaces`` (marker name to a
-    file pyvista reads, e.g. PLY; a facet gets the name of the surface with a triangle on its three
-    vertices) or from ``rule`` (see :func:`cardiac_geometries.labelled.label_facets`). Use the
-    marker
-    names of the UKB geometries (``LV_ENDO``, ``RV_ENDO``, ``EPI``, ``BASE``, ``MV``, ``AV``,
-    ``TV``, ``PV``) so the fiber methods find their boundaries: Bayer's base is ``BASE`` plus the
-    valves, and the method of Doste et al. needs the valves.
+    The volume is read with io4dolfinx's pyvista backend, already distributed, and every
+    boundary facet gets exactly one marker, either from the surface meshes in ``surfaces``
+    (marker name to a file pyvista reads, e.g. PLY; a facet gets the name of the surface with a
+    triangle on its three vertices, or for hexahedra a quadrilateral on its four: write those as
+    VTP or VTK, since pyvista reads PLY files as triangles) or from ``rule`` (see
+    :func:`cardiac_geometries.labelled.label_facets`). Use the marker names of the UKB
+    geometries (``LV_ENDO``, ``RV_ENDO``, ``EPI``, ``BASE``, ``MV``, ``AV``, ``TV``, ``PV``) so
+    the fiber methods find their boundaries: Bayer's base is ``BASE`` plus the valves, and the
+    method of Doste et al. needs the valves.
 
     Parameters
     ----------
     outdir : str | Path
         Folder for the markers and the saved geometry
     volume : str | Path
-        The volume mesh (linear tetrahedra), a file io4dolfinx's pyvista backend reads (e.g. VTU,
-        VTK)
+        The volume mesh (linear tetrahedra or linear hexahedra, one cell type), a file
+        io4dolfinx's pyvista backend reads (e.g. VTU, VTK)
     surfaces : dict | None
-        Marker name to a triangle surface file
+        Marker name to a surface file: triangles for a tetrahedral volume, quadrilaterals for a
+        hexahedral one
     rule : Callable | None
         ``rule(coords, data)`` returns the marker name of each boundary facet, from its vertex
-        coordinates (F, 3, 3, scaled) and ``data``: the point data named in ``rule_data`` at those
-        vertices, each (F, 3)
+        coordinates (F, k, 3, scaled; k = 3 for tetrahedra, 4 for hexahedra) and ``data``: the
+        point data named in ``rule_data`` at those vertices, each (F, k)
     rule_data : list[str] | None
         Names of point data in the volume file that the rule needs
     scale : float
@@ -2884,15 +2909,6 @@ def from_volume(
         if active:
             outdir.mkdir(parents=True, exist_ok=True)
 
-    # Surfaces are read on rank 0 (so a reading error is raised on every rank) and sent to all
-    surface_data: dict | None = None
-    if surfaces is not None:
-        with dolfinx.common.Timer(TIMER_READ_SURFACES):
-            with on_rank0(comm) as active:
-                if active:
-                    surface_data = _read_surfaces(surfaces, scale)
-            surface_data = comm.bcast(surface_data, root=0)
-
     try:
         import pyvista  # noqa: F401  (io4dolfinx's pyvista backend needs it)
     except ImportError as e:
@@ -2915,9 +2931,21 @@ def from_volume(
         mesh = io4dolfinx.read_mesh(
             Path(volume), comm, backend="pyvista", backend_args={"dtype": np.float64}
         )
-    if mesh.topology.cell_name() != "tetrahedron":
-        raise ValueError(f"The volume must be a tetrahedral mesh, got {mesh.topology.cell_name()}")
+    cell_name = mesh.topology.cell_name()
+    if cell_name not in FACET_KINDS:
+        raise ValueError(f"The volume must be a tetrahedral or hexahedral mesh, got {cell_name}")
+    _check_hex_options(cell_name, coordinates)
+    facet_vertices = FACET_KINDS[cell_name][1]
     mesh.geometry.x[:] *= scale
+
+    # Surfaces are read on rank 0 (so a reading error is raised on every rank) and sent to all
+    surface_data: dict | None = None
+    if surfaces is not None:
+        with dolfinx.common.Timer(TIMER_READ_SURFACES):
+            with on_rank0(comm) as active:
+                if active:
+                    surface_data = _read_surfaces(surfaces, scale, facet_vertices)
+            surface_data = comm.bcast(surface_data, root=0)
 
     microstructure_fibers: dict = {}
     if fibers:
@@ -2955,7 +2983,7 @@ def from_volume(
                 f = io4dolfinx.read_point_data(Path(volume), name, mesh, backend="pyvista")
                 x = f.function_space.tabulate_dof_coordinates()
                 _, dof = cKDTree(x).query(coords.reshape(-1, 3))
-                data[name] = np.asarray(f.x.array, dtype=float)[dof].reshape(-1, 3)
+                data[name] = np.asarray(f.x.array, dtype=float)[dof].reshape(-1, facet_vertices)
 
     with dolfinx.common.Timer(TIMER_LABEL_FACETS):
         names, matched = label_facets(coords, surfaces=surface_data, rule=rule, data=data, tol=tol)
