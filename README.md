@@ -40,6 +40,11 @@ A recipe is a TOML file that describes how a file is built, from a generator or 
 
 The generators write ParaView files into `OUTDIR/viz/` too (pass `--no-export` to skip it).
 
+Every generator except `slab_in_bath` can also build its mesh in hexahedra: pass `--cell-type hex` (or
+`cell_type="hexahedron"`). Tetrahedra stay the default. Fibers, the AHA regions, saving, `from_volume` and
+refinement work on hexahedra; the ventricular coordinates do not yet. See
+[Hexahedral meshes](https://computationalphysiology.github.io/cardiac-geometriesx/docs/hexahedral.html).
+
 ## Install
 
 To install the package you can use `pip`
