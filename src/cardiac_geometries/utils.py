@@ -22,6 +22,62 @@ logger = get_logger()
 quads = ("Quadrature", "Q", "Quad", "quadrature", "q", "quad")
 QUADNR = 42
 
+CELL_TYPES = ("tetrahedron", "hexahedron")
+CELL_TYPES_2D = CELL_TYPES + ("triangle", "quadrilateral")
+MESH_BACKENDS = ("gmsh", "numpy")
+MAX_HEX_ORDER = 2
+
+
+def is_hexahedral(cell_type: str) -> bool:
+    """Whether ``cell_type`` names hexahedra (or, in 2D, quadrilaterals)."""
+    return cell_type in ("hexahedron", "quadrilateral")
+
+
+def mesh_options(
+    cell_type: str = "tetrahedron",
+    mesh_backend: str | None = None,
+    order: int = 1,
+    tdim: int = 3,
+) -> dict[str, str | None]:
+    """Check the cell type and mesh backend, and give core's keyword arguments.
+
+    Tetrahedra stay on gmsh unless a backend is named; for hexahedra the backend
+    is left to core (``None``).
+
+    Parameters
+    ----------
+    cell_type : str
+        ``"tetrahedron"`` or ``"hexahedron"``. In 2D (``tdim=2``) also
+        ``"triangle"`` and ``"quadrilateral"``, which core treats as the same.
+    mesh_backend : str | None
+        ``"gmsh"``, ``"numpy"`` or ``None``.
+    order : int
+        The mesh order. Hexahedra go up to order 2.
+    tdim : int
+        The topological dimension of the generator.
+
+    Returns
+    -------
+    dict[str, str | None]
+        ``{"cell_type": ..., "mesh_backend": ...}`` to pass to core.
+    """
+    allowed = CELL_TYPES_2D if tdim == 2 else CELL_TYPES
+    if cell_type not in allowed:
+        raise ValueError(f"cell_type must be one of {allowed}, got {cell_type!r}")
+    if mesh_backend is not None and mesh_backend not in MESH_BACKENDS:
+        raise ValueError(
+            f"mesh_backend must be one of {MESH_BACKENDS} or None, got {mesh_backend!r}"
+        )
+    hexahedral = is_hexahedral(cell_type)
+    if hexahedral and order > MAX_HEX_ORDER:
+        raise ValueError(
+            f"order {order} is not supported for hexahedra "
+            "(core's structured meshes go up to order 2)"
+        )
+    if mesh_backend is None and not hexahedral:
+        mesh_backend = "gmsh"
+    return {"cell_type": cell_type, "mesh_backend": mesh_backend}
+
 
 def parse_element(
     space_string: str, mesh: dolfinx.mesh.Mesh, dim: int, discontinuous: bool = False

@@ -1,12 +1,14 @@
 """Refinement that carries a geometry's tags and fields (``geox refine``).
 
 Each level refines the mesh uniformly (:func:`dolfinx.mesh.refine`, which keeps every child
-cell on its parent's rank) and carries over:
+cell on its parent's rank; for hexahedra :func:`cardiac_geometries.hexrefine.refine_hexahedra`,
+each cell into 8) and carries over:
 
 * the cell and facet tags, and any MeshTags of cells or facets in ``additional_data``, with
   :func:`dolfinx.mesh.transfer_meshtag`;
 * a continuous P1 field (any block size), interpolated from the parent mesh;
-* a DG0 field, each child cell taking its parent's value.
+* a DG0 field, each child cell taking its parent's value (on hexahedra, interpolated at the
+  child's midpoint, which lies in its parent: the same value).
 
 Anything else is refused unless it is dropped. The fibers and the ventricular coordinates are not
 carried (they are computed again on the refined mesh; interpolated, they would differ from that),
@@ -143,6 +145,9 @@ def refine_geometry(geometry: Geometry, levels: int, drop: Sequence[str] = ()) -
         else:
             assert isinstance(d, dolfinx.fem.Function)
             fields[n] = d
+    if mesh.topology.cell_name() == "hexahedron":
+        mesh, cfun, ffun, tags, fields = _refine_hexahedra(mesh, cfun, ffun, tags, fields, levels)
+        return _refined(geometry, mesh, cfun, ffun, tags, fields, markers, kinds, levels, drop)
     for _ in range(levels):
         mesh.topology.create_entities(1)
         new_mesh, parent_cell, parent_facet = dolfinx.mesh.refine(
@@ -188,7 +193,41 @@ def refine_geometry(geometry: Geometry, levels: int, drop: Sequence[str] = ()) -
             new_fields[name] = g
         fields = new_fields
         mesh = new_mesh
+    return _refined(geometry, mesh, cfun, ffun, tags, fields, markers, kinds, levels, drop)
 
+
+def _refine_hexahedra(mesh, cfun, ffun, tags, fields, levels):
+    """`levels` uniform refinements of a hexahedral mesh, with its tags and fields."""
+    from .hexrefine import refine_hexahedra
+
+    names = list(tags)
+    for _ in range(levels):
+        given = [t for t in (cfun, ffun, *tags.values()) if t is not None]
+        new_mesh, carried = refine_hexahedra(mesh, given)
+        it = iter(carried)
+        cfun = next(it) if cfun is not None else None
+        ffun = next(it) if ffun is not None else None
+        tags = {n: next(it) for n in names}
+        cells = np.arange(
+            new_mesh.topology.index_map(new_mesh.topology.dim).size_local, dtype=np.int32
+        )
+        new_fields: dict[str, dolfinx.fem.Function] = {}
+        for name, f in fields.items():
+            # P1 is exact at the new nodes (the old field is trilinear on each parent); a DG0
+            # child takes the value at its midpoint, which lies in its parent
+            V_new = dolfinx.fem.functionspace(new_mesh, f.ufl_element())
+            g = dolfinx.fem.Function(V_new, name=name)
+            data = dolfinx.fem.create_interpolation_data(V_new, f.function_space, cells)
+            g.interpolate_nonmatching(f, cells, interpolation_data=data)
+            g.x.scatter_forward()
+            new_fields[name] = g
+        fields = new_fields
+        mesh = new_mesh
+    return mesh, cfun, ffun, tags, fields
+
+
+def _refined(geometry, mesh, cfun, ffun, tags, fields, markers, kinds, levels, drop) -> Geometry:
+    """The refined geometry, with the info of the refinement."""
     if geometry.coordinates:
         logger.warning(
             "refine does not carry the ventricular coordinates (compute them again on the "

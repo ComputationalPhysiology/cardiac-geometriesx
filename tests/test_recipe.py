@@ -895,3 +895,21 @@ def test_inspect_recipe_without_one(tmp_path):
     assert r.exit_code != 0
     assert "no recipe" in r.output
     assert "recipe" not in comm.bcast(_run("inspect", path).output, root=0)
+
+
+def test_recipe_cell_type(tmp_path):
+    from cardiac_geometries.recipe import generator_keys
+
+    for name in ("lv_ellipsoid", "slab", "cylinder"):
+        assert {"cell_type", "mesh_backend"} <= set(generator_keys(name))
+    assert "cell_type" in generator_keys("ukb")
+    folder = comm.bcast(tmp_path, root=0)
+    recipe = folder / "hex.toml"
+    if comm.rank == 0:
+        recipe.write_text(
+            '[generator]\ntype = "slab"\ncell_type = "hexahedron"\nmesh_backend = "numpy"\n'
+        )
+    comm.barrier()
+    geo = build(recipe, folder / "hex.h5", comm=comm)
+    assert geo.mesh.topology.cell_name() == "hexahedron"
+    assert geo.info["mesh_backend"] == "numpy"
