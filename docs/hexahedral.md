@@ -46,7 +46,8 @@ names `"triangle"` and `"quadrilateral"` are accepted too), `biv_ellipsoid`, `sl
 
 `from_volume` takes a hexahedral volume (linear hexahedra, one cell type) with quadrilateral
 surfaces: a boundary facet gets a surface's name if that surface has a quadrilateral on the
-same four vertices. Write the surfaces as VTP or VTK: pyvista reads PLY files as triangles.
+same four vertices. Write the surfaces as VTP or VTK: some VTK versions read PLY files as
+triangles.
 Triangle surfaces on a hexahedral volume, or quadrilateral surfaces on a tetrahedral one, raise
 an error that names the surface.
 

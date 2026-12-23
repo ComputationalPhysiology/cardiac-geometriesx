@@ -835,16 +835,23 @@ def test_from_volume_mixed_raises(tmp_path):
         cgmesh.from_volume(path / "out", volume, rule=lambda c, d: ["EPI"] * len(c), unit="mm")
 
 
-def test_from_volume_hex_ply_hint(hex_volume):
-    """pyvista reads a PLY file of quads as triangles: the error says what to use instead."""
+def test_from_volume_hex_ply(hex_volume):
+    """Some VTK versions read a PLY file of quads as triangles: then the error says what to use
+    instead; the others read the quads, and the facets are labelled as from VTP."""
     import pyvista as pv
 
     volume, surfaces = hex_volume
-    ply = {}
+    ply: dict = {}
+    triangulated = None
     if MPI.COMM_WORLD.rank == 0:
         for name, path in surfaces.items():
             ply[name] = path.with_suffix(".ply")
             pv.read(path).save(ply[name])
-    ply = MPI.COMM_WORLD.bcast(ply, root=0)
-    with pytest.raises(ValueError, match="PLY.*VTP"):
-        cgmesh.from_volume(volume.parent / "out", volume, surfaces=ply, unit="mm")
+        triangulated = pv.read(ply["BASE"]).is_all_triangles
+    ply, triangulated = MPI.COMM_WORLD.bcast((ply, triangulated), root=0)
+    if triangulated:
+        with pytest.raises(ValueError, match="PLY.*VTP"):
+            cgmesh.from_volume(volume.parent / "out", volume, surfaces=ply, unit="mm")
+    else:
+        geo = cgmesh.from_volume(volume.parent / "out", volume, surfaces=ply, unit="mm")
+        assert facet_counts(geo) == {"BASE": 4, "EPI": 28}

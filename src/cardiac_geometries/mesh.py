@@ -2665,7 +2665,8 @@ def _read_surfaces(
             )
         if not ok:
             hint = (
-                " (pyvista reads PLY files as triangles: write quadrilaterals as VTP or VTK)"
+                " (some VTK versions read PLY files as triangles: write quadrilaterals as VTP "
+                "or VTK)"
                 if faces == 4 and Path(source).suffix.lower() == ".ply"
                 else ""
             )
@@ -2821,7 +2822,7 @@ def from_volume(
     boundary facet gets exactly one marker, either from the surface meshes in ``surfaces``
     (marker name to a file pyvista reads, e.g. PLY; a facet gets the name of the surface with a
     triangle on its three vertices, or for hexahedra a quadrilateral on its four: write those as
-    VTP or VTK, since pyvista reads PLY files as triangles) or from ``rule`` (see
+    VTP or VTK, since some VTK versions read PLY files as triangles) or from ``rule`` (see
     :func:`cardiac_geometries.labelled.label_facets`). Use the marker names of the UKB
     geometries (``LV_ENDO``, ``RV_ENDO``, ``EPI``, ``BASE``, ``MV``, ``AV``, ``TV``, ``PV``) so
     the fiber methods find their boundaries: Bayer's base is ``BASE`` plus the valves, and the
