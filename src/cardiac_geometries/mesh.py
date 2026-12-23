@@ -37,6 +37,7 @@ __version__ = meta["Version"]
 logger = get_logger()
 
 UKB_GEOMETRIES = ("biv", "biv-closed", "lv", "lv-closed")
+UKB_HEX_GEOMETRIES = ("biv", "lv")
 
 # Names of the dolfinx timers around the stages of ukb and from_volume (see
 # dolfinx.common.timing); the fibers stage contains fenicsx-ldrb's own timers
@@ -168,7 +169,10 @@ REUSE_KEYS = (
     "geometry",
     "use_burns",
     "score",
+    "cell_type",
 )
+# The value of a REUSE_KEYS entry that an older info.json does not have
+REUSE_DEFAULTS = {"cell_type": "tetrahedron"}
 
 
 def _coordinates(
@@ -262,6 +266,15 @@ def _check_unit(unit: str | None) -> None:
         raise ValueError(f"unit must be one of {', '.join(UNITS)}, got {unit!r}")
 
 
+def _check_hex_options(cell_type: str, coordinates: typing.Sequence[str] | None) -> None:
+    """Raise for the options that do not run on hexahedra yet (before any mesh is made)."""
+    if utils.is_hexahedral(cell_type) and coordinates:
+        raise ValueError(
+            f"coordinates={tuple(coordinates)!r} is not supported for hexahedral meshes: "
+            "hexahedra need cardiac-coordinates support for UVC and Cobiveco"
+        )
+
+
 def _check_reuse(outdir: Path, expected: dict, aha: bool, comm: MPI.Comm) -> None:
     """Check on rank 0 that `outdir` holds a mesh made with `expected`; every rank raises if not."""
     error = None
@@ -288,9 +301,9 @@ def _reuse_error(outdir: Path, expected: dict, aha: bool) -> tuple[str, str] | N
             )
     info = json.loads((outdir / "info.json").read_text())
     differ = [
-        f"{key}: {info.get(key)!r} in info.json, {expected[key]!r} now"
+        f"{key}: {info.get(key, REUSE_DEFAULTS.get(key))!r} in info.json, {expected[key]!r} now"
         for key in REUSE_KEYS
-        if info.get(key) != expected[key]
+        if info.get(key, REUSE_DEFAULTS.get(key)) != expected[key]
     ]
     if differ:
         return (
@@ -369,6 +382,7 @@ def ukb(
     scale: float = 1.0,
     unit: str | None = None,
     fiber_angles: Mapping[str, Any] | None = None,
+    cell_type: str = "tetrahedron",
 ) -> Geometry:
     """Create a mesh from the UK-Biobank atlas using
     the ukb-atlas package.
@@ -396,7 +410,8 @@ def ukb(
     fiber_space : str, optional
         Function space for fibers of the form family_degree, by default "P_1"
     clipped : bool, optional
-        If True create a clipped mesh, by default False
+        If True create a clipped mesh: the base cut flat below the valves. For the "biv" and
+        "lv" geometries, in tetrahedra and hexahedra. By default False
     use_burns : bool
         If true, use the atlas from Richard Burns to generate the surfaces.
         This will override the `all` parameter and use the burns atlas instead.
@@ -410,6 +425,11 @@ def ukb(
     order : int, optional
         Order of the mesh elements. With order higher than one the elements
         are curved to follow the boundaries, by default 1
+    cell_type : str, optional
+        "tetrahedron" or "hexahedron". Hexahedra are ukb-atlas's native hexahedral meshes,
+        for the "biv" and "lv" geometries (also clipped), up to order 2; see
+        ``docs/hexahedral.md`` for what works on them. `char_length_max` and
+        `char_length_min` apply to tetrahedra only. By default "tetrahedron"
     comm : MPI.Comm, optional
         MPI communicator, by default MPI.COMM_WORLD
     ghost_mode : dolfinx.mesh.GhostMode, optional
@@ -520,8 +540,15 @@ def ukb(
     if geometry not in UKB_GEOMETRIES:
         raise ValueError(f"Unknown geometry {geometry!r}, expected one of {UKB_GEOMETRIES}")
     coordinates = check_methods(coordinates)
-    if clipped and geometry != "biv":
-        raise ValueError("Clipping is only supported for the 'biv' geometry")
+    utils.mesh_options(cell_type, order=order)
+    _check_hex_options(cell_type, coordinates)
+    if utils.is_hexahedral(cell_type) and geometry not in UKB_HEX_GEOMETRIES:
+        raise ValueError(
+            "hexahedral meshes are supported for the 'biv' and 'lv' geometries (also clipped), "
+            f"not {geometry!r}"
+        )
+    if clipped and geometry not in ("biv", "lv"):
+        raise ValueError("Clipping is only supported for the 'biv' and 'lv' geometries")
     if fiber_method is None:
         fiber_method = "ldrb" if clipped else "doste"
     from .fibers import check_fiber_method
@@ -567,6 +594,7 @@ def ukb(
                 geometry=geometry,
                 use_burns=use_burns,
                 score=score,
+                cell_type=cell_type,
             ),
             aha=aha,
             comm=comm,
@@ -610,6 +638,8 @@ def ukb(
                     if clipped:
                         ukb.cli.main(["clip", str(outdir), "--case", case, "--smooth"])
                         mesh_args.append("--clipped")
+                    if utils.is_hexahedral(cell_type):
+                        mesh_args.extend(["--cell-type", "hex"])
 
                     ukb.cli.main(mesh_args)
     outdir = Path(outdir)
@@ -634,6 +664,7 @@ def ukb(
         "cardiac_geometry_version": __version__,
         "mesh_type": "ukb",
         "order": order,
+        "cell_type": cell_type,
         "geometry": geometry,
         "fiber_method": fiber_method,
         "refine": refine,
@@ -743,6 +774,8 @@ def biv_ellipsoid(
     io_backend: str = DEFAULT_IO_BACKEND,
     coordinates: typing.Sequence[str] | None = None,
     coordinates_options: dict[str, dict] | None = None,
+    cell_type: str = "tetrahedron",
+    mesh_backend: str | None = None,
 ) -> Geometry:
     """Create BiV ellipsoidal geometry
 
@@ -780,6 +813,13 @@ def biv_ellipsoid(
     order : int, optional
         Order of the mesh elements. With order higher than one the elements
         are curved to follow the boundaries, by default 1
+    cell_type : str, optional
+        "tetrahedron" or "hexahedron". Hexahedra are native structured
+        meshes from cardiac-geometries-core; see ``docs/hexahedral.md`` for what works on
+        them. By default "tetrahedron"
+    mesh_backend : str | None, optional
+        Mesh generator in cardiac-geometries-core, "gmsh" or "numpy". By default None:
+        gmsh for tetrahedra, core's choice for hexahedra
     comm : MPI.Comm, optional
         MPI communicator, by default MPI.COMM_WORLD
     ghost_mode : dolfinx.mesh.GhostMode, optional
@@ -808,7 +848,9 @@ def biv_ellipsoid(
 
     """
     _check_unit(unit)
+    opts = utils.mesh_options(cell_type, mesh_backend, order, tdim=3)
     coordinates = check_methods(coordinates)
+    _check_hex_options(cell_type, coordinates)
     outdir = Path(outdir)
     mesh_name = outdir / "biv_ellipsoid.msh"
     info = {
@@ -830,6 +872,8 @@ def biv_ellipsoid(
         "fiber_space": fiber_space,
         "mesh_type": "biv_ellipsoid",
         "order": order,
+        "cell_type": cell_type,
+        "mesh_backend": opts["mesh_backend"],
         "cardiac_geometry_version": __version__,
         "timestamp": datetime.datetime.now().isoformat(),
         "ghost_mode": ghost_mode.name,
@@ -862,6 +906,7 @@ def biv_ellipsoid(
                 rv_radius_z=rv_radius_z,
                 verbose=verbose,
                 order=order,
+                **opts,
             )
     geometry = utils.gmsh2dolfin(
         comm=comm, msh_file=mesh_name, ghost_mode=ghost_mode, write_xdmf=False
@@ -945,6 +990,8 @@ def lv_ellipsoid(
     io_backend: str = DEFAULT_IO_BACKEND,
     coordinates: typing.Sequence[str] | None = None,
     coordinates_options: dict[str, dict] | None = None,
+    cell_type: str = "tetrahedron",
+    mesh_backend: str | None = None,
 ) -> Geometry:
     """Create an LV ellipsoidal geometry
 
@@ -994,6 +1041,13 @@ def lv_ellipsoid(
     order : int, optional
         Order of the mesh elements. With order higher than one the elements
         are curved to follow the boundaries, by default 1
+    cell_type : str, optional
+        "tetrahedron" or "hexahedron". Hexahedra are native structured
+        meshes from cardiac-geometries-core; see ``docs/hexahedral.md`` for what works on
+        them. By default "tetrahedron"
+    mesh_backend : str | None, optional
+        Mesh generator in cardiac-geometries-core, "gmsh" or "numpy". By default None:
+        gmsh for tetrahedra, core's choice for hexahedra
     comm : MPI.Comm, optional
         MPI communicator, by default MPI.COMM_WORLD
     ghost_mode : dolfinx.mesh.GhostMode, optional
@@ -1022,11 +1076,13 @@ def lv_ellipsoid(
 
     """
     _check_unit(unit)
+    opts = utils.mesh_options(cell_type, mesh_backend, order, tdim=3)
     if fiber_transmural not in ("analytic", "laplace"):
         raise ValueError(
             f"Unknown fiber_transmural {fiber_transmural!r}, expected 'analytic' or 'laplace'"
         )
     coordinates = check_methods(coordinates)
+    _check_hex_options(cell_type, coordinates)
 
     outdir = Path(outdir)
     mesh_name = outdir / "lv_ellipsoid.msh"
@@ -1049,6 +1105,8 @@ def lv_ellipsoid(
         "dmu_factor": dmu_factor,
         "mesh_type": "lv_ellipsoid",
         "order": order,
+        "cell_type": cell_type,
+        "mesh_backend": opts["mesh_backend"],
         "cardiac_geometry_version": __version__,
         "timestamp": datetime.datetime.now().isoformat(),
         "ghost_mode": ghost_mode.name,
@@ -1078,6 +1136,7 @@ def lv_ellipsoid(
                 psize_ref=psize_ref,
                 verbose=verbose,
                 order=order,
+                **opts,
             )
 
     geometry = utils.gmsh2dolfin(
@@ -1204,6 +1263,8 @@ def lv_ellipsoid_2D(
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    cell_type: str = "tetrahedron",
+    mesh_backend: str | None = None,
 ) -> Geometry:
     """Create the meridian of an LV ellipsoid, for axisymmetric problems
 
@@ -1256,6 +1317,14 @@ def lv_ellipsoid_2D(
     order : int, optional
         Order of the mesh elements. With order higher than one the elements
         are curved to follow the boundaries, by default 1
+    cell_type : str, optional
+        "tetrahedron" (triangles) or "hexahedron" (quadrilaterals); "triangle" and
+        "quadrilateral" are accepted too. Quadrilaterals are native structured meshes from
+        cardiac-geometries-core; see ``docs/hexahedral.md`` for what works on them. By
+        default "tetrahedron"
+    mesh_backend : str | None, optional
+        Mesh generator in cardiac-geometries-core, "gmsh" or "numpy". By default None:
+        gmsh for tetrahedra, core's choice for hexahedra
     comm : MPI.Comm, optional
         MPI communicator, by default MPI.COMM_WORLD
     ghost_mode : dolfinx.mesh.GhostMode, optional
@@ -1274,6 +1343,7 @@ def lv_ellipsoid_2D(
 
     """
     _check_unit(unit)
+    opts = utils.mesh_options(cell_type, mesh_backend, order, tdim=2)
 
     for name, mu in [
         ("mu_apex_endo", mu_apex_endo),
@@ -1304,6 +1374,8 @@ def lv_ellipsoid_2D(
         "fiber_space": fiber_space,
         "mesh_type": "lv_ellipsoid_2D",
         "order": order,
+        "cell_type": cell_type,
+        "mesh_backend": opts["mesh_backend"],
         "cardiac_geometry_version": __version__,
         "timestamp": datetime.datetime.now().isoformat(),
         "ghost_mode": ghost_mode.name,
@@ -1333,6 +1405,7 @@ def lv_ellipsoid_2D(
                 psize_ref=psize_ref,
                 verbose=verbose,
                 order=order,
+                **opts,
             )
 
     geometry = utils.gmsh2dolfin(
@@ -1400,13 +1473,15 @@ def slab_dolfinx(
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    cell_type: str = "tetrahedron",
 ) -> utils.GMshGeometry:
     _check_unit(unit)
+    utils.mesh_options(cell_type)
     mesh = dolfinx.mesh.create_box(
         comm,
         [[0.0, 0.0, 0.0], [lx, ly, lz]],
         [int(lx / dx), int(ly / dx), int(lz / dx)],
-        dolfinx.mesh.CellType.tetrahedron,
+        dolfinx.mesh.CellType[cell_type],
         ghost_mode=ghost_mode,
     )
     mesh.name = "Mesh"
@@ -1487,6 +1562,8 @@ def slab(
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    cell_type: str = "tetrahedron",
+    mesh_backend: str | None = None,
 ) -> Geometry:
     """Create slab geometry
 
@@ -1517,6 +1594,13 @@ def slab(
     order : int, optional
         Order of the mesh elements. With order higher than one the elements
         are curved to follow the boundaries, by default 1
+    cell_type : str, optional
+        "tetrahedron" or "hexahedron". Hexahedra are native structured
+        meshes from cardiac-geometries-core; see ``docs/hexahedral.md`` for what works on
+        them. By default "tetrahedron"
+    mesh_backend : str | None, optional
+        Mesh generator in cardiac-geometries-core, "gmsh" or "numpy". By default None:
+        gmsh for tetrahedra, core's choice for hexahedra
     comm : MPI.Comm, optional
         MPI communicator, by default MPI.COMM_WORLD
     ghost_mode : dolfinx.mesh.GhostMode, optional
@@ -1535,8 +1619,13 @@ def slab(
 
     """
     _check_unit(unit)
+    opts = utils.mesh_options(cell_type, mesh_backend, order, tdim=3)
     if use_dolfinx and order != 1:
         raise ValueError("Meshes of higher order are only supported with gmsh (use_dolfinx=False)")
+    if use_dolfinx:
+        if mesh_backend is not None:
+            raise ValueError("mesh_backend does not apply to use_dolfinx=True")
+        opts["mesh_backend"] = None
 
     outdir = Path(outdir)
     mesh_name = outdir / "slab.msh"
@@ -1551,6 +1640,8 @@ def slab(
         "fiber_space": fiber_space,
         "mesh_type": "slab",
         "order": order,
+        "cell_type": cell_type,
+        "mesh_backend": opts["mesh_backend"],
         "cardiac_geometry_version": __version__,
         "timestamp": datetime.datetime.now().isoformat(),
         "ghost_mode": ghost_mode.name,
@@ -1576,6 +1667,7 @@ def slab(
                     dx=dx,
                     verbose=verbose,
                     order=order,
+                    **opts,
                 )
 
     if use_dolfinx:
@@ -1589,6 +1681,7 @@ def slab(
             ghost_mode=ghost_mode,
             io_backend=io_backend,
             unit=unit,
+            cell_type=cell_type,
         )
 
     else:
@@ -1799,6 +1892,8 @@ def cylinder(
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    cell_type: str = "tetrahedron",
+    mesh_backend: str | None = None,
 ) -> Geometry:
     """Create a cylindrical geometry
 
@@ -1833,6 +1928,13 @@ def cylinder(
     order : int, optional
         Order of the mesh elements. With order higher than one the elements
         are curved to follow the boundaries, by default 1
+    cell_type : str, optional
+        "tetrahedron" or "hexahedron". Hexahedra are native structured
+        meshes from cardiac-geometries-core; see ``docs/hexahedral.md`` for what works on
+        them. By default "tetrahedron"
+    mesh_backend : str | None, optional
+        Mesh generator in cardiac-geometries-core, "gmsh" or "numpy". By default None:
+        gmsh for tetrahedra, core's choice for hexahedra
     comm : MPI.Comm, optional
         MPI communicator, by default MPI.COMM_WORLD
     ghost_mode : dolfinx.mesh.GhostMode, optional
@@ -1851,6 +1953,7 @@ def cylinder(
 
     """
     _check_unit(unit)
+    opts = utils.mesh_options(cell_type, mesh_backend, order, tdim=3)
 
     outdir = Path(outdir)
     mesh_name = outdir / "cylinder.msh"
@@ -1868,6 +1971,8 @@ def cylinder(
         "aha": aha,
         "mesh_type": "cylinder",
         "order": order,
+        "cell_type": cell_type,
+        "mesh_backend": opts["mesh_backend"],
         "cardiac_geometry_version": __version__,
         "timestamp": datetime.datetime.now().isoformat(),
         "ghost_mode": ghost_mode.name,
@@ -1894,6 +1999,7 @@ def cylinder(
                 char_length=char_length,
                 verbose=verbose,
                 order=order,
+                **opts,
             )
 
     geometry = utils.gmsh2dolfin(
@@ -1966,6 +2072,8 @@ def cylinder_elliptical(
     comm: MPI.Comm = MPI.COMM_WORLD,
     unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    cell_type: str = "tetrahedron",
+    mesh_backend: str | None = None,
 ) -> Geometry:
     """Create a cylindrical geometry
 
@@ -2000,6 +2108,13 @@ def cylinder_elliptical(
     order : int, optional
         Order of the mesh elements. With order higher than one the elements
         are curved to follow the boundaries, by default 1
+    cell_type : str, optional
+        "tetrahedron" or "hexahedron". Hexahedra are native structured
+        meshes from cardiac-geometries-core; see ``docs/hexahedral.md`` for what works on
+        them. By default "tetrahedron"
+    mesh_backend : str | None, optional
+        Mesh generator in cardiac-geometries-core, "gmsh" or "numpy". By default None:
+        gmsh for tetrahedra, core's choice for hexahedra
     comm : MPI.Comm, optional
         MPI communicator, by default MPI.COMM_WORLD
     io_backend : str, optional
@@ -2016,6 +2131,7 @@ def cylinder_elliptical(
 
     """
     _check_unit(unit)
+    opts = utils.mesh_options(cell_type, mesh_backend, order, tdim=3)
 
     outdir = Path(outdir)
     mesh_name = outdir / "cylinder.msh"
@@ -2033,6 +2149,8 @@ def cylinder_elliptical(
         "aha": aha,
         "mesh_type": "cylinder_elliptical",
         "order": order,
+        "cell_type": cell_type,
+        "mesh_backend": opts["mesh_backend"],
         "cardiac_geometry_version": __version__,
         "timestamp": datetime.datetime.now().isoformat(),
     }
@@ -2058,6 +2176,7 @@ def cylinder_elliptical(
                 char_length=char_length,
                 verbose=verbose,
                 order=order,
+                **opts,
             )
 
     geometry = utils.gmsh2dolfin(comm=comm, msh_file=mesh_name, write_xdmf=False)
@@ -2123,6 +2242,8 @@ def cylinder_racetrack(
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    cell_type: str = "tetrahedron",
+    mesh_backend: str | None = None,
 ) -> Geometry:
     """Create a racetrack-shaped thick cylindrical shell mesh using GMSH.
 
@@ -2164,6 +2285,13 @@ def cylinder_racetrack(
     order : int, optional
         Order of the mesh elements. With order higher than one the elements
         are curved to follow the boundaries, by default 1
+    cell_type : str, optional
+        "tetrahedron" or "hexahedron". Hexahedra are native structured
+        meshes from cardiac-geometries-core; see ``docs/hexahedral.md`` for what works on
+        them. By default "tetrahedron"
+    mesh_backend : str | None, optional
+        Mesh generator in cardiac-geometries-core, "gmsh" or "numpy". By default None:
+        gmsh for tetrahedra, core's choice for hexahedra
     comm : MPI.Comm, optional
         MPI communicator, by default MPI.COMM_WORLD
     ghost_mode : dolfinx.mesh.GhostMode, optional
@@ -2182,6 +2310,7 @@ def cylinder_racetrack(
 
     """
     _check_unit(unit)
+    opts = utils.mesh_options(cell_type, mesh_backend, order, tdim=3)
 
     outdir = Path(outdir)
     mesh_name = outdir / "cylinder_racetrack.msh"
@@ -2200,6 +2329,8 @@ def cylinder_racetrack(
         "fillet_radius": fillet_radius,
         "mesh_type": "cylinder_racetrack",
         "order": order,
+        "cell_type": cell_type,
+        "mesh_backend": opts["mesh_backend"],
         "cardiac_geometry_version": __version__,
         "timestamp": datetime.datetime.now().isoformat(),
         "ghost_mode": ghost_mode.name,
@@ -2226,6 +2357,7 @@ def cylinder_racetrack(
                 char_length=char_length,
                 verbose=verbose,
                 order=order,
+                **opts,
                 mode="racetrack",
                 fillet_radius=fillet_radius,
             )
@@ -2305,6 +2437,8 @@ def cylinder_D_shaped(
     ghost_mode: dolfinx.mesh.GhostMode = dolfinx.mesh.GhostMode.none,
     unit: str = "mm",
     io_backend: str = DEFAULT_IO_BACKEND,
+    cell_type: str = "tetrahedron",
+    mesh_backend: str | None = None,
 ) -> Geometry:
     """Create a D-shaped thick cylindrical shell mesh using GMSH.
 
@@ -2350,6 +2484,13 @@ def cylinder_D_shaped(
     order : int, optional
         Order of the mesh elements. With order higher than one the elements
         are curved to follow the boundaries, by default 1
+    cell_type : str, optional
+        "tetrahedron" or "hexahedron". Hexahedra are native structured
+        meshes from cardiac-geometries-core; see ``docs/hexahedral.md`` for what works on
+        them. By default "tetrahedron"
+    mesh_backend : str | None, optional
+        Mesh generator in cardiac-geometries-core, "gmsh" or "numpy". By default None:
+        gmsh for tetrahedra, core's choice for hexahedra
     comm : MPI.Comm, optional
         MPI communicator, by default MPI.COMM_WORLD
     ghost_mode : dolfinx.mesh.GhostMode, optional
@@ -2368,6 +2509,7 @@ def cylinder_D_shaped(
 
     """
     _check_unit(unit)
+    opts = utils.mesh_options(cell_type, mesh_backend, order, tdim=3)
 
     outdir = Path(outdir)
     mesh_name = outdir / "cylinder_D_shaped.msh"
@@ -2388,6 +2530,8 @@ def cylinder_D_shaped(
         "fillet_radius": fillet_radius,
         "mesh_type": "cylinder_D_shaped",
         "order": order,
+        "cell_type": cell_type,
+        "mesh_backend": opts["mesh_backend"],
         "cardiac_geometry_version": __version__,
         "timestamp": datetime.datetime.now().isoformat(),
         "ghost_mode": ghost_mode.name,
@@ -2417,6 +2561,7 @@ def cylinder_D_shaped(
                     char_length=char_length,
                     verbose=verbose,
                     order=order,
+                    **opts,
                 )
             else:
                 cgc.cylinder_cut(
@@ -2431,6 +2576,7 @@ def cylinder_D_shaped(
                     char_length=char_length,
                     verbose=verbose,
                     order=order,
+                    **opts,
                     mode="d_shaped",
                     fillet_radius=fillet_radius,
                 )
@@ -2488,9 +2634,15 @@ def cylinder_D_shaped(
     )
 
 
-def _read_surfaces(surfaces: dict, scale: float) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-    """Read triangle surfaces (any format pyvista reads, e.g. PLY, VTP, STL) as (points,
-    triangles)."""
+# The facets of a volume's cells: their name and number of vertices
+FACET_KINDS = {"tetrahedron": ("triangle", 3), "hexahedron": ("quadrilateral", 4)}
+
+
+def _read_surfaces(
+    surfaces: dict, scale: float, faces: int = 3
+) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Read triangle (``faces=3``) or quadrilateral (``faces=4``) surfaces (any format pyvista
+    reads, e.g. PLY, VTP, STL) as (points, faces)."""
     try:
         import pyvista
     except ImportError as e:
@@ -2502,8 +2654,26 @@ def _read_surfaces(surfaces: dict, scale: float) -> dict[str, tuple[np.ndarray, 
         surface = pyvista.read(source)
         if not isinstance(surface, pyvista.PolyData):
             surface = surface.extract_surface()
-        if not surface.is_all_triangles:
-            raise ValueError(f"Surface {name!r} ({source}) is not a triangle surface")
+        kind = {3: "triangle", 4: "quadrilateral"}[faces]
+        volume = {3: "tetrahedral", 4: "hexahedral"}[faces]
+        if faces == 3:
+            ok = surface.is_all_triangles
+        else:
+            sizes = [len(f) for f in surface.irregular_faces]
+            ok = not (surface.n_lines or surface.n_verts or surface.n_strips) and all(
+                n == faces for n in sizes
+            )
+        if not ok:
+            hint = (
+                " (some VTK versions read PLY files as triangles: write quadrilaterals as VTP "
+                "or VTK)"
+                if faces == 4 and Path(source).suffix.lower() == ".ply"
+                else ""
+            )
+            raise ValueError(
+                f"Surface {name!r} ({source}) is not a {kind} surface, which a {volume} volume "
+                f"needs{hint}"
+            )
         out[name] = (
             np.asarray(surface.points, dtype=float) * scale,
             np.asarray(surface.regular_faces, dtype=np.int64),
@@ -2645,31 +2815,33 @@ def from_volume(
     coordinates: typing.Sequence[str] | None = None,
     coordinates_options: dict[str, dict] | None = None,
 ) -> Geometry:
-    """A geometry from a tetrahedral volume mesh and labelled boundary surfaces, e.g. a patient
-    mesh made with another tool.
+    """A geometry from a tetrahedral or hexahedral volume mesh and labelled boundary surfaces,
+    e.g. a patient mesh made with another tool.
 
-    The volume is read with io4dolfinx's pyvista backend, already distributed, and every boundary
-    facet gets exactly one marker, either from the surface meshes in ``surfaces`` (marker name to a
-    file pyvista reads, e.g. PLY; a facet gets the name of the surface with a triangle on its three
-    vertices) or from ``rule`` (see :func:`cardiac_geometries.labelled.label_facets`). Use the
-    marker
-    names of the UKB geometries (``LV_ENDO``, ``RV_ENDO``, ``EPI``, ``BASE``, ``MV``, ``AV``,
-    ``TV``, ``PV``) so the fiber methods find their boundaries: Bayer's base is ``BASE`` plus the
-    valves, and the method of Doste et al. needs the valves.
+    The volume is read with io4dolfinx's pyvista backend, already distributed, and every
+    boundary facet gets exactly one marker, either from the surface meshes in ``surfaces``
+    (marker name to a file pyvista reads, e.g. PLY; a facet gets the name of the surface with a
+    triangle on its three vertices, or for hexahedra a quadrilateral on its four: write those as
+    VTP or VTK, since some VTK versions read PLY files as triangles) or from ``rule`` (see
+    :func:`cardiac_geometries.labelled.label_facets`). Use the marker names of the UKB
+    geometries (``LV_ENDO``, ``RV_ENDO``, ``EPI``, ``BASE``, ``MV``, ``AV``, ``TV``, ``PV``) so
+    the fiber methods find their boundaries: Bayer's base is ``BASE`` plus the valves, and the
+    method of Doste et al. needs the valves.
 
     Parameters
     ----------
     outdir : str | Path
         Folder for the markers and the saved geometry
     volume : str | Path
-        The volume mesh (linear tetrahedra), a file io4dolfinx's pyvista backend reads (e.g. VTU,
-        VTK)
+        The volume mesh (linear tetrahedra or linear hexahedra, one cell type), a file
+        io4dolfinx's pyvista backend reads (e.g. VTU, VTK)
     surfaces : dict | None
-        Marker name to a triangle surface file
+        Marker name to a surface file: triangles for a tetrahedral volume, quadrilaterals for a
+        hexahedral one
     rule : Callable | None
         ``rule(coords, data)`` returns the marker name of each boundary facet, from its vertex
-        coordinates (F, 3, 3, scaled) and ``data``: the point data named in ``rule_data`` at those
-        vertices, each (F, 3)
+        coordinates (F, k, 3, scaled; k = 3 for tetrahedra, 4 for hexahedra) and ``data``: the
+        point data named in ``rule_data`` at those vertices, each (F, k)
     rule_data : list[str] | None
         Names of point data in the volume file that the rule needs
     scale : float
@@ -2739,15 +2911,6 @@ def from_volume(
         if active:
             outdir.mkdir(parents=True, exist_ok=True)
 
-    # Surfaces are read on rank 0 (so a reading error is raised on every rank) and sent to all
-    surface_data: dict | None = None
-    if surfaces is not None:
-        with dolfinx.common.Timer(TIMER_READ_SURFACES):
-            with on_rank0(comm) as active:
-                if active:
-                    surface_data = _read_surfaces(surfaces, scale)
-            surface_data = comm.bcast(surface_data, root=0)
-
     try:
         import pyvista  # noqa: F401  (io4dolfinx's pyvista backend needs it)
     except ImportError as e:
@@ -2770,9 +2933,21 @@ def from_volume(
         mesh = io4dolfinx.read_mesh(
             Path(volume), comm, backend="pyvista", backend_args={"dtype": np.float64}
         )
-    if mesh.topology.cell_name() != "tetrahedron":
-        raise ValueError(f"The volume must be a tetrahedral mesh, got {mesh.topology.cell_name()}")
+    cell_name = mesh.topology.cell_name()
+    if cell_name not in FACET_KINDS:
+        raise ValueError(f"The volume must be a tetrahedral or hexahedral mesh, got {cell_name}")
+    _check_hex_options(cell_name, coordinates)
+    facet_vertices = FACET_KINDS[cell_name][1]
     mesh.geometry.x[:] *= scale
+
+    # Surfaces are read on rank 0 (so a reading error is raised on every rank) and sent to all
+    surface_data: dict | None = None
+    if surfaces is not None:
+        with dolfinx.common.Timer(TIMER_READ_SURFACES):
+            with on_rank0(comm) as active:
+                if active:
+                    surface_data = _read_surfaces(surfaces, scale, facet_vertices)
+            surface_data = comm.bcast(surface_data, root=0)
 
     microstructure_fibers: dict = {}
     if fibers:
@@ -2810,7 +2985,7 @@ def from_volume(
                 f = io4dolfinx.read_point_data(Path(volume), name, mesh, backend="pyvista")
                 x = f.function_space.tabulate_dof_coordinates()
                 _, dof = cKDTree(x).query(coords.reshape(-1, 3))
-                data[name] = np.asarray(f.x.array, dtype=float)[dof].reshape(-1, 3)
+                data[name] = np.asarray(f.x.array, dtype=float)[dof].reshape(-1, facet_vertices)
 
     with dolfinx.common.Timer(TIMER_LABEL_FACETS):
         names, matched = label_facets(coords, surfaces=surface_data, rule=rule, data=data, tol=tol)

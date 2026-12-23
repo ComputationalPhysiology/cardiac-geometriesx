@@ -14,6 +14,8 @@ parts:
     - file: demos/ukb_atlas.py
     - file: demos/patient_mesh.py
     - file: demos/higher_order.py
+    - file: demos/hexahedral.py
+    - file: docs/hexahedral.md
     - file: demos/ukb_higher_order.py
     - file: demos/additional_data.py
     - file: docs/gui.md

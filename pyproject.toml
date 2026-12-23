@@ -26,7 +26,7 @@ dependencies = [
     "fenics-dolfinx>=0.10.0",
     "fenicsx-compat>=0.4.0",
     "structlog",
-    "cardiac-geometries-core>=1.6.0",
+    "cardiac-geometries-core[gmsh]>=2.3",
     "rich-click",
     "io4dolfinx>=2.4.0",
     "scifem",
@@ -69,7 +69,7 @@ docs = [
     "trame-vuetify",
     "ipywidgets",
     "fenicsx-ldrb>=0.6.0",  # lower bound (the release with `coordinates=`) is set at release
-    "ukb-atlas>=2.2.1",
+    "ukb-atlas>=2.4.0",
     "sphinx-codeautolink",
     "sphinx-copybutton",
 ]
@@ -79,7 +79,7 @@ test = [
     "pre-commit",
     "pytest",
     "pytest-cov",
-    "ukb-atlas[pyvista]>=2.2.1",
+    "ukb-atlas[pyvista]>=2.4.0",
     "fenicsx-ldrb>=0.3.0",  # lower bound (the release with `coordinates=`) is set at release
 ]
 gui = [

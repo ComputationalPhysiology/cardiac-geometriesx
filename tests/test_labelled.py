@@ -708,3 +708,150 @@ def test_cli_from_volume_malformed_data_file(shell, tmp_path, text, message):
     assert res.exit_code != 0
     assert not isinstance(res.exception, (AttributeError, TypeError))
     assert message in res.output.replace("\n", " ").replace("│", "")
+
+
+# Two unit hexahedra side by side along x, in VTK ordering
+HEX_POINTS = np.array(
+    [[x, y, z] for z in (0.0, 1.0) for y in (0.0, 1.0) for x in (0.0, 1.0, 2.0)], dtype=float
+)
+
+
+def _hex(i):
+    # nodes (x, y, z) -> x + 3y + 6z
+    def n(x, y, z):
+        return x + 3 * y + 6 * z
+
+    return [
+        n(i, 0, 0), n(i + 1, 0, 0), n(i + 1, 1, 0), n(i, 1, 0),
+        n(i, 0, 1), n(i + 1, 0, 1), n(i + 1, 1, 1), n(i, 1, 1),
+    ]  # fmt: skip
+
+
+HEXES = np.array([_hex(0), _hex(1)])
+
+
+def test_boundary_faces_hex():
+    faces = labelled.boundary_faces(HEXES)
+    assert faces.shape == (10, 4)
+    shared = tuple(sorted([1, 4, 7, 10]))  # the x = 1 face
+    assert shared not in {tuple(f) for f in faces.tolist()}
+    assert np.all(np.diff(faces, axis=1) > 0)  # sorted node tuples
+
+
+def test_boundary_faces_rejects_other_cells():
+    with pytest.raises(ValueError, match="4 .*or 8"):
+        labelled.boundary_faces(np.zeros((2, 6), dtype=int))
+
+
+def test_label_facets_quads():
+    faces = labelled.boundary_faces(HEXES)
+    coords = HEX_POINTS[faces]
+    x = coords[:, :, 0]
+    base = np.all(np.isclose(x, 0.0), axis=1)
+    surfaces = {"BASE": (HEX_POINTS, faces[base]), "EPI": (HEX_POINTS, faces[~base])}
+    names, matched = labelled.label_facets(coords, surfaces=surfaces)
+    assert list(names[base]) == ["BASE"] and set(names[~base]) == {"EPI"}
+    assert matched == {"BASE": 1, "EPI": 9}
+
+
+def test_label_facets_quads_need_quad_surfaces():
+    faces = labelled.boundary_faces(HEXES)
+    triangles = np.array([[0, 1, 4]])
+    with pytest.raises(ValueError, match="EPI.*3 vertices.*4"):
+        labelled.label_facets(HEX_POINTS[faces], surfaces={"EPI": (HEX_POINTS, triangles)})
+
+
+def _hex_volume(path):
+    """A 3 x 2 x 2 block of hexahedra (volume.vtu), its x = 0 face as base.vtp and the rest of
+    its boundary as epi.vtp, both quad surfaces (pyvista reads PLY files as triangles), and the
+    same surfaces triangulated."""
+    import pyvista as pv
+
+    grid = pv.ImageData(dimensions=(4, 3, 3)).cast_to_structured_grid()
+    grid = grid.cast_to_unstructured_grid()
+    grid.save(path / "volume.vtu")
+    surface = grid.extract_surface(algorithm="dataset_surface")
+    base = np.isclose(surface.cell_centers().points[:, 0], 0.0)
+    files = {}
+    for name, cells in (("BASE", base), ("EPI", ~base)):
+        part = surface.extract_cells(np.flatnonzero(cells)).extract_surface(
+            algorithm="dataset_surface"
+        )
+        files[name] = path / f"{name.lower()}.vtp"
+        part.save(files[name])
+        part.triangulate().save(path / f"{name.lower()}_tri.vtp")
+    return path / "volume.vtu", files
+
+
+@pytest.fixture
+def hex_volume(tmp_path):
+    pytest.importorskip("pyvista")
+    path = MPI.COMM_WORLD.bcast(tmp_path, root=0)
+    result = _hex_volume(path) if MPI.COMM_WORLD.rank == 0 else None
+    return MPI.COMM_WORLD.bcast(result, root=0)
+
+
+def test_from_volume_hex(hex_volume):
+    volume, surfaces = hex_volume
+    geo = cgmesh.from_volume(volume.parent / "out", volume, surfaces=surfaces, unit="mm")
+    assert geo.mesh.topology.cell_name() == "hexahedron"
+    assert facet_counts(geo) == {"BASE": 4, "EPI": 28}
+    assert geo.markers["BASE"] == (4, 2) and geo.markers["EPI"] == (3, 2)
+
+
+def test_from_volume_hex_triangle_surface_raises(hex_volume, shell):
+    volume, surfaces = hex_volume
+    triangles = {k: v.with_name(v.stem + "_tri.vtp") for k, v in surfaces.items()}
+    with pytest.raises(ValueError, match="'BASE'.*quadrilateral"):
+        cgmesh.from_volume(volume.parent / "out", volume, surfaces=triangles, unit="mm")
+    # and quads on a tetrahedral volume
+    tet_volume = shell[0]
+    with pytest.raises(ValueError, match="'BASE'.*triangle"):
+        cgmesh.from_volume(volume.parent / "out2", tet_volume, surfaces=surfaces, unit="mm")
+
+
+def test_from_volume_hex_coordinates_raise(hex_volume):
+    volume, surfaces = hex_volume
+    with pytest.raises(ValueError, match="hexahedra need cardiac-coordinates"):
+        cgmesh.from_volume(
+            volume.parent / "out", volume, surfaces=surfaces, unit="mm", coordinates=("uvc",)
+        )
+
+
+def test_from_volume_mixed_raises(tmp_path):
+    pv = pytest.importorskip("pyvista")
+    path = MPI.COMM_WORLD.bcast(tmp_path, root=0)
+    volume = path / "mixed.vtu"
+    if MPI.COMM_WORLD.rank == 0:
+        points = np.vstack([HEX_POINTS[:, :], [[0.5, 0.5, 2.0]]])
+        grid = pv.UnstructuredGrid(
+            {pv.CellType.HEXAHEDRON: HEXES[:1], pv.CellType.TETRA: np.array([[6, 7, 9, 12]])},
+            points,
+        )
+        grid.save(volume)
+    MPI.COMM_WORLD.barrier()
+    # io4dolfinx's pyvista backend refuses it before cardiac-geometriesx sees the mesh
+    with pytest.raises(NotImplementedError, match="several cell types"):
+        cgmesh.from_volume(path / "out", volume, rule=lambda c, d: ["EPI"] * len(c), unit="mm")
+
+
+def test_from_volume_hex_ply(hex_volume):
+    """Some VTK versions read a PLY file of quads as triangles: then the error says what to use
+    instead; the others read the quads, and the facets are labelled as from VTP."""
+    import pyvista as pv
+
+    volume, surfaces = hex_volume
+    ply: dict = {}
+    triangulated = None
+    if MPI.COMM_WORLD.rank == 0:
+        for name, path in surfaces.items():
+            ply[name] = path.with_suffix(".ply")
+            pv.read(path).save(ply[name])
+        triangulated = pv.read(ply["BASE"]).is_all_triangles
+    ply, triangulated = MPI.COMM_WORLD.bcast((ply, triangulated), root=0)
+    if triangulated:
+        with pytest.raises(ValueError, match="PLY.*VTP"):
+            cgmesh.from_volume(volume.parent / "out", volume, surfaces=ply, unit="mm")
+    else:
+        geo = cgmesh.from_volume(volume.parent / "out", volume, surfaces=ply, unit="mm")
+        assert facet_counts(geo) == {"BASE": 4, "EPI": 28}

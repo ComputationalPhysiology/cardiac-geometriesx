@@ -601,8 +601,13 @@ class Geometry:
         Geometry
             A new Geometry object with the refined mesh and updated meshtags.
 
+        Hexahedral meshes are refined with
+        :func:`cardiac_geometries.hexrefine.refine_hexahedra` (each cell into 8).
+
         Raises
         ------
+        ValueError
+            If the mesh is of degree 2 or more (curved cells are not refined).
         NotImplementedError
             If `self.info` is not found, indicating that fiber
             interpolation after refinement is not implemented yet.
@@ -610,8 +615,26 @@ class Geometry:
         mesh = self.mesh
         cfun = self.cfun
         ffun = self.ffun
+        degree = int(mesh.geometry.cmaps[0].degree)
+        if degree > 1:
+            raise ValueError(
+                f"cannot refine a mesh of degree {degree}: only meshes of degree 1 (straight "
+                "cells) are refined. Generate the finer mesh directly instead"
+            )
+        new_mesh, new_cfun, new_ffun = mesh, cfun, ffun
+        hexahedral = mesh.topology.cell_name() == "hexahedron"
 
-        for _ in range(n):
+        for _ in range(n if hexahedral else 0):
+            from .hexrefine import refine_hexahedra
+
+            given = [t for t in (cfun, ffun) if t is not None]
+            new_mesh, carried = refine_hexahedra(mesh, given)
+            it = iter(carried)
+            new_cfun = cfun = next(it) if cfun is not None else None
+            new_ffun = ffun = next(it) if ffun is not None else None
+            mesh = new_mesh
+
+        for _ in range(0 if hexahedral else n):
             # Newer versions of dolfinx require the edges to be created before refining
             mesh.topology.create_entities(1)
             new_mesh, parent_cell, parent_facet = dolfinx.mesh.refine(
