@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 import dolfinx
+import fenicsx_compat.mesh
 import numpy as np
 
 # Lattice positions (0 or 2 along x, y, z) of the vertices of a DOLFINx hexahedron, which
@@ -171,7 +172,8 @@ def refine_hexahedra(
     ghosted = mesh.topology.index_map(tdim).num_ghosts > 0
     domain = mesh.ufl_domain()
     assert domain is not None
-    new = dolfinx.mesh.create_mesh(
+    # Through fenicsx-compat: DOLFINx <= 0.11 takes the ghost mode in the partitioner
+    new = fenicsx_compat.mesh.create_mesh(
         mesh.comm,
         children.reshape(-1, 8),
         domain.ufl_coordinate_element(),  # a new ufl.Mesh: sharing the parent's mixes them up
