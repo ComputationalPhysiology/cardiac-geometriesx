@@ -410,7 +410,9 @@ def ukb(
     fiber_space : str, optional
         Function space for fibers of the form family_degree, by default "P_1"
     clipped : bool, optional
-        If True create a clipped mesh, by default False
+        If True create a clipped mesh: the base cut flat below the valves. For the "biv"
+        geometry, and for "lv" in hexahedra (ukb-atlas has no clipped tetrahedral LV mesh). By
+        default False
     use_burns : bool
         If true, use the atlas from Richard Burns to generate the surfaces.
         This will override the `all` parameter and use the burns atlas instead.
@@ -546,8 +548,15 @@ def ukb(
             "hexahedral meshes are supported for the 'biv' and 'lv' geometries (also clipped), "
             f"not {geometry!r}"
         )
-    if clipped and geometry != "biv":
-        raise ValueError("Clipping is only supported for the 'biv' geometry")
+    if clipped and geometry == "lv" and not utils.is_hexahedral(cell_type):
+        raise ValueError(
+            "A clipped 'lv' mesh is made in hexahedra only (cell_type='hexahedron', "
+            "--cell-type hex): ukb-atlas has no clipped tetrahedral LV mesh"
+        )
+    if clipped and geometry not in ("biv", "lv"):
+        raise ValueError(
+            "Clipping is only supported for the 'biv' geometry, and for 'lv' in hexahedra"
+        )
     if fiber_method is None:
         fiber_method = "ldrb" if clipped else "doste"
     from .fibers import check_fiber_method

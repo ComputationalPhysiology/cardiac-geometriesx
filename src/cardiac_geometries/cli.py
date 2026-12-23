@@ -251,7 +251,7 @@ def app():
     default=False,
     is_flag=True,
     type=bool,
-    help="If True create clip away the outflow tracts",
+    help="Clip away the outflow tracts (biv; lv only with --cell-type hex)",
     show_default=True,
 )
 @click.option(

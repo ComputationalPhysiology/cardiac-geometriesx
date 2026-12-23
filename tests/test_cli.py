@@ -272,7 +272,7 @@ def test_ukb_clipped_requires_biv(tmp_path: Path):
     from cardiac_geometries import mesh
 
     with pytest.raises(ValueError, match="only supported for the 'biv' geometry"):
-        mesh.ukb(tmp_path, geometry="lv", clipped=True)
+        mesh.ukb(tmp_path, geometry="biv-closed", clipped=True)
 
 
 @pytest.mark.skipif(not HAS_UKB, reason="UKB atlas is not installed")
