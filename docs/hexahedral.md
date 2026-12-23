@@ -28,8 +28,7 @@ recipe takes both as keys of its `[generator]` table.
 The generators are `lv_ellipsoid`, `lv_ellipsoid_2D` (where hexahedra mean quadrilaterals; the
 names `"triangle"` and `"quadrilateral"` are accepted too), `biv_ellipsoid`, `slab` (also with
 `use_dolfinx=True`), `cylinder`, `cylinder_elliptical`, `cylinder_racetrack`,
-`cylinder_D_shaped` and `ukb` (the `biv` and `lv` geometries, open or clipped). A clipped `lv`
-is made in hexahedra only: ukb-atlas has no clipped tetrahedral LV mesh.
+`cylinder_D_shaped` and `ukb` (the `biv` and `lv` geometries, open or clipped).
 
 ## What works on hexahedra
 

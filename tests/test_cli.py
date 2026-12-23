@@ -161,6 +161,12 @@ UKB_MARKERS = {
 }
 
 
+UKB_CLIPPED_MARKERS = {
+    "biv": {"LV_ENDO", "RV_ENDO", "EPI", "BASE", "Wall"},
+    "lv": {"LV_ENDO", "EPI", "RV_SEPTUM", "SEPTAL_BRIDGE", "BASE", "Wall"},
+}
+
+
 @pytest.mark.parametrize("geometry", ["biv", "biv-closed", "lv", "lv-closed"])
 @pytest.mark.parametrize("clipped", [True, False])
 @pytest.mark.parametrize("case", ["ED", "ES"])
@@ -186,8 +192,8 @@ def test_ukb(tmp_path: Path, case: str, clipped: bool, geometry: str):
     if clipped:
         if case == "ES":
             pytest.skip("Clipped case with default values are for ED")
-        if geometry != "biv":
-            pytest.skip("Clipping is only supported for the biv geometry")
+        if geometry not in ("biv", "lv"):
+            pytest.skip("Clipping is only supported for the biv and lv geometries")
         args.append("--clipped")
 
     res = runner.invoke(cli.ukb, args)
@@ -202,7 +208,7 @@ def test_ukb(tmp_path: Path, case: str, clipped: bool, geometry: str):
     geo = Geometry.from_file(comm, path / "geometry.h5")
     assert geo.mesh.geometry.dim == 3
     if clipped:
-        assert set(geo.markers) == {"LV_ENDO", "RV_ENDO", "EPI", "BASE", "Wall"}
+        assert set(geo.markers) == UKB_CLIPPED_MARKERS[geometry]
     else:
         assert set(geo.markers) == UKB_MARKERS[geometry]
 
@@ -271,7 +277,7 @@ def test_transform_markers_ukb():
 def test_ukb_clipped_requires_biv(tmp_path: Path):
     from cardiac_geometries import mesh
 
-    with pytest.raises(ValueError, match="only supported for the 'biv' geometry"):
+    with pytest.raises(ValueError, match="only supported for the 'biv' and 'lv' geometries"):
         mesh.ukb(tmp_path, geometry="biv-closed", clipped=True)
 
 

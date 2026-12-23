@@ -251,7 +251,7 @@ def app():
     default=False,
     is_flag=True,
     type=bool,
-    help="Clip away the outflow tracts (biv; lv only with --cell-type hex)",
+    help="Clip away the outflow tracts (biv and lv)",
     show_default=True,
 )
 @click.option(

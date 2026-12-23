@@ -124,18 +124,21 @@ def test_ukb_reuse_hex_mesh_refuses_tet_request(tmp_path):
         mesh.ukb(path, create_fibers=False, reuse_mesh=True, **CHAR_LENGTH)
 
 
-def test_ukb_clipped_lv_hex_markers(tmp_path):
-    geo = mesh.ukb(shared_path(tmp_path), geometry="lv", clipped=True, create_fibers=False, **HEX)
-    assert {"LV_ENDO", "EPI", "RV_SEPTUM", "SEPTAL_BRIDGE", "BASE"} <= set(geo.markers)
-    assert "RV_ENDO" not in geo.markers
-
-
-def test_ukb_clipped_lv_tet_raises(tmp_path, monkeypatch):
-    import ukb.cli
-
-    def fail(*args, **kwargs):
-        raise AssertionError("ukb-atlas was called")
-
-    monkeypatch.setattr(ukb.cli, "main", fail)
-    with pytest.raises(ValueError, match="clipped 'lv' mesh is made in hexahedra only"):
-        mesh.ukb(shared_path(tmp_path), geometry="lv", clipped=True)
+@pytest.mark.parametrize("cell_type", ["hexahedron", "tetrahedron"])
+def test_ukb_clipped_lv(cell_type, tmp_path):
+    """The clipped lv is made in both cell types, with the same markers, and gets LDRB fibers."""
+    options = HEX if cell_type == "hexahedron" else CHAR_LENGTH
+    geo = mesh.ukb(
+        shared_path(tmp_path), geometry="lv", clipped=True, create_fibers=True, **options
+    )
+    assert geo.mesh.topology.cell_name() == cell_type
+    assert geo.info["fiber_method"] == "ldrb"
+    assert {name: marker[0] for name, marker in geo.markers.items()} == {
+        "LV_ENDO": 1,
+        "EPI": 2,
+        "RV_SEPTUM": 3,
+        "SEPTAL_BRIDGE": 4,
+        "BASE": 5,
+        "Wall": 6,
+    }
+    _assert_unit(geo.f0)

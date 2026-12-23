@@ -69,7 +69,7 @@ docs = [
     "trame-vuetify",
     "ipywidgets",
     "fenicsx-ldrb>=0.6.0",  # lower bound (the release with `coordinates=`) is set at release
-    "ukb-atlas>=2.3.0",
+    "ukb-atlas>=2.4.0",
     "sphinx-codeautolink",
     "sphinx-copybutton",
 ]
@@ -79,7 +79,7 @@ test = [
     "pre-commit",
     "pytest",
     "pytest-cov",
-    "ukb-atlas[pyvista]>=2.3.0",
+    "ukb-atlas[pyvista]>=2.4.0",
     "fenicsx-ldrb>=0.3.0",  # lower bound (the release with `coordinates=`) is set at release
 ]
 gui = [
