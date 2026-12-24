@@ -64,9 +64,21 @@ def test_ukb_hex_closed_raises(tmp_path):
     assert not list(path.iterdir())
 
 
-def test_ukb_hex_coordinates_raise(tmp_path):
-    with pytest.raises(ValueError, match="hexahedra need cardiac-coordinates"):
-        mesh.ukb(shared_path(tmp_path), coordinates=("uvc",), **HEX)
+@pytest.mark.filterwarnings("ignore:Optimization of lambda failed")  # expected here
+def test_ukb_hex_coordinates(tmp_path):
+    pytest.importorskip("cardiac_coordinates")
+    pytest.importorskip("ldrb")
+    # Doste fibers take their Laplace solutions from the Cobiveco computation
+    geometry = mesh.ukb(
+        shared_path(tmp_path), coordinates=("cobiveco",), fiber_method="doste", **HEX
+    )
+    fields = geometry.coordinates["cobiveco"]
+    assert {"ab", "rt", "tm", "tv", "bridge"} <= set(fields)
+    comm = geometry.mesh.comm
+    ab = fields["ab"].x.array
+    assert comm.allreduce(ab.min(), op=MPI.MIN) >= -1e-10
+    assert comm.allreduce(ab.max(), op=MPI.MAX) <= 1.5 + 1e-10
+    assert geometry.f0 is not None
 
 
 def test_ukb_hex_order_3_raises(tmp_path, monkeypatch):

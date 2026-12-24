@@ -810,14 +810,6 @@ def test_from_volume_hex_triangle_surface_raises(hex_volume, shell):
         cgmesh.from_volume(volume.parent / "out2", tet_volume, surfaces=surfaces, unit="mm")
 
 
-def test_from_volume_hex_coordinates_raise(hex_volume):
-    volume, surfaces = hex_volume
-    with pytest.raises(ValueError, match="hexahedra need cardiac-coordinates"):
-        cgmesh.from_volume(
-            volume.parent / "out", volume, surfaces=surfaces, unit="mm", coordinates=("uvc",)
-        )
-
-
 def test_from_volume_mixed_raises(tmp_path):
     pv = pytest.importorskip("pyvista")
     path = MPI.COMM_WORLD.bcast(tmp_path, root=0)

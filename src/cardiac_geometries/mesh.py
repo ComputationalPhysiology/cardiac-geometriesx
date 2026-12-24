@@ -267,11 +267,22 @@ def _check_unit(unit: str | None) -> None:
 
 
 def _check_hex_options(cell_type: str, coordinates: typing.Sequence[str] | None) -> None:
-    """Raise for the options that do not run on hexahedra yet (before any mesh is made)."""
-    if utils.is_hexahedral(cell_type) and coordinates:
+    """Raise, before any mesh is made, for coordinates on hexahedra with a cardiac-coordinates
+    older than 0.5.0, the first release that computes them on hexahedra.
+
+    The release is recognised by its module ``cardiac_coordinates.cells`` (new in 0.5.0), not
+    by its version number, which a source checkout does not report. Without cardiac-coordinates
+    at all, the coordinates raise their own `ImportError` later, as on tetrahedra."""
+    import importlib.util
+
+    if not (utils.is_hexahedral(cell_type) and coordinates):
+        return
+    if importlib.util.find_spec("cardiac_coordinates") is None:
+        return
+    if importlib.util.find_spec("cardiac_coordinates.cells") is None:
         raise ValueError(
-            f"coordinates={tuple(coordinates)!r} is not supported for hexahedral meshes: "
-            "hexahedra need cardiac-coordinates support for UVC and Cobiveco"
+            f"coordinates={tuple(coordinates)!r} on hexahedral meshes needs "
+            "cardiac-coordinates >= 0.5.0; upgrade it with `pip install -U cardiac-coordinates`"
         )
 
 

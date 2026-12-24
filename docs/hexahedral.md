@@ -38,6 +38,7 @@ names `"triangle"` and `"quadrilateral"` are accepted too), `biv_ellipsoid`, `sl
 | LDRB fibers (`biv_ellipsoid`, `ukb`, `geox fibers`) | yes |
 | Doste fibers (`ukb`) | yes |
 | `aha=True` on `lv_ellipsoid` (17 segments) and `ukb` (the BiV regions) | yes |
+| Ventricular coordinates (`coordinates=("cobiveco",)`, `("uvc",)`) | yes, with cardiac-coordinates >= 0.5.0 (below) |
 | `Geometry.save` / `from_file`, `geox export`, `inspect`, `check`, `convert` | yes |
 | `geox celltype` | yes |
 | `from_volume` | yes, with quadrilateral surfaces (below) |
@@ -51,12 +52,22 @@ triangles.
 Triangle surfaces on a hexahedral volume, or quadrilateral surfaces on a tetrahedral one, raise
 an error that names the surface.
 
+## Ventricular coordinates
+
+cardiac-coordinates (>= 0.5.0) computes Cobiveco, CobivecoX and UVC natively on hexahedra: the
+fields are `Q_1` on the mesh, saved and read back like the tetrahedral ones, and LDRB and Doste
+fibers take their Laplace solutions from the Cobiveco computation as on tetrahedra. Its
+documentation compares them with the same meshes split into tetrahedra.
+
+UVC needs a finer BiV ellipsoid than the default `char_length=0.5`, on tetrahedra as well:
+use `char_length=0.25` or finer.
+
 ## What raises
 
 These raise a `ValueError` before anything is generated:
 
-- The ventricular coordinates (`coordinates=("uvc",)` or `("cobiveco",)`): hexahedra need
-  support in cardiac-coordinates, which is planned.
+- The ventricular coordinates with a cardiac-coordinates older than 0.5.0, the first release
+  that computes them on hexahedra.
 - `order=3`: core's structured meshes go up to order 2.
 - The closed UKB geometries (`biv-closed`, `lv-closed`): ukb-atlas has no closed hexahedral
   mesh.

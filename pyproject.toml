@@ -43,7 +43,7 @@ content-type = "text/markdown"
 # (cardiac_geometries._fallback) is used. Optional until cardiac-coordinates is on conda-forge.
 # Needed for the ventricular coordinates (`coordinates=`, `--coordinates`).
 coordinates = [
-    "cardiac-coordinates>=0.1.0",
+    "cardiac-coordinates>=0.5.0",
 ]
 pyvista = [
     "pyvista",
@@ -74,7 +74,7 @@ docs = [
     "sphinx-copybutton",
 ]
 test = [
-    "cardiac-coordinates>=0.1.0",
+    "cardiac-coordinates>=0.5.0",
     "pyvista",
     "pre-commit",
     "pytest",
