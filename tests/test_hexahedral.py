@@ -109,9 +109,78 @@ def test_hex_order_3_raises(outdir: Path):
     assert not outdir.joinpath("lv_ellipsoid.msh").exists()
 
 
+def _by_position(f) -> np.ndarray:
+    """The owned dof values of the P1/Q1 `f` on every rank, ordered by their positions (rounded,
+    so that a mesh read back, with its last bits changed, gives the same order)."""
+    V = f.function_space
+    n = V.dofmap.index_map.size_local
+    rows = np.hstack([np.round(V.tabulate_dof_coordinates()[:n], 9), f.x.array[:n, None]])
+    rows = np.vstack(V.mesh.comm.allgather(rows))
+    return rows[np.lexsort(rows[:, 2::-1].T)][:, 3]
+
+
+def _range(f) -> tuple[float, float]:
+    comm = f.function_space.mesh.comm
+    return comm.allreduce(f.x.array.min(), op=MPI.MIN), comm.allreduce(f.x.array.max(), op=MPI.MAX)
+
+
+def test_lv_ellipsoid_hex_coordinates(outdir: Path):
+    pytest.importorskip("cardiac_coordinates")
+    from cardiac_geometries.geometry import Geometry, geometry_path
+
+    geometry = mesh.lv_ellipsoid(
+        outdir, coordinates=("uvc",), create_fibers=True, cell_type="hexahedron"
+    )
+    fields = geometry.coordinates["uvc"]
+    assert {"z", "rho", "phi"} <= set(fields)
+    assert fields["z"].function_space.mesh.topology.cell_name() == "hexahedron"
+    lo, hi = _range(fields["z"])
+    assert lo >= -1e-10 and hi <= 1 + 1e-10 and hi - lo > 0.9
+    lo, hi = _range(fields["rho"])
+    assert lo >= -1e-10 and hi <= 1 + 1e-10 and hi - lo > 0.9
+    reloaded = Geometry.from_file(MPI.COMM_WORLD, geometry_path(outdir))
+    assert set(reloaded.coordinates["uvc"]) == set(fields)
+    for name, f in reloaded.coordinates["uvc"].items():
+        assert f.function_space.mesh is reloaded.mesh
+        assert np.allclose(_by_position(f), _by_position(fields[name]), rtol=0, atol=1e-12), name
+
+
+@pytest.mark.filterwarnings("ignore:Optimization of lambda failed")  # expected here
+def test_biv_ellipsoid_hex_coordinates(outdir: Path):
+    pytest.importorskip("cardiac_coordinates")
+    pytest.importorskip("ldrb")
+    # char_length 0.25: UVC needs a finer BiV than the default 0.5 (on tetrahedra as well)
+    geometry = mesh.biv_ellipsoid(
+        outdir,
+        char_length=0.25,
+        coordinates=("cobiveco", "uvc"),
+        create_fibers=True,
+        cell_type="hexahedron",
+    )
+    cobiveco, uvc = geometry.coordinates["cobiveco"], geometry.coordinates["uvc"]
+    assert {"ab", "rt", "tm", "tv"} <= set(cobiveco) and {"z", "rho", "phi", "nu"} <= set(uvc)
+    for f in (cobiveco["ab"], cobiveco["tm"], uvc["z"]):
+        lo, hi = _range(f)
+        assert lo >= -1e-10 and hi <= 1 + 1e-10 and hi - lo > 0.9, f.name
+    assert geometry.f0 is not None
+
+
 @pytest.mark.parametrize("name", ["lv_ellipsoid", "biv_ellipsoid"])
-def test_hex_coordinates_raise(name, outdir: Path):
-    with pytest.raises(ValueError, match="hexahedra need cardiac-coordinates"):
+def test_hex_coordinates_need_cardiac_coordinates_0_5(name, outdir: Path, monkeypatch):
+    pytest.importorskip("cardiac_coordinates")
+    import importlib.util
+
+    find_spec = importlib.util.find_spec
+
+    def without_cells(fullname, *args, **kwargs):  # cardiac-coordinates before 0.5.0
+        return (
+            None
+            if fullname == "cardiac_coordinates.cells"
+            else find_spec(fullname, *args, **kwargs)
+        )
+
+    monkeypatch.setattr(importlib.util, "find_spec", without_cells)
+    with pytest.raises(ValueError, match=r"cardiac-coordinates >= 0\.5\.0"):
         getattr(mesh, name)(outdir, coordinates=("uvc",), cell_type="hexahedron")
     assert not list(outdir.glob("*.msh"))
 
