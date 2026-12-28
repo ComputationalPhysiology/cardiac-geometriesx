@@ -29,6 +29,8 @@ defaults and markers of the package, so it goes stale when the code changes.
 - run `python3 -m pytest tests/test_agent_skill.py`. It checks that every function, argument and command-line option
   the skill names exists and that its first example runs. It cannot tell that a new feature is
   missing from the skill, so that part is up to you and the reviewer;
+- keep tests of the skill in that file, where they all get the marker `agent_skill`. A build that does
+  not ship `plugins/`, such as a conda build, can skip them with `python3 -m pytest -m "not agent_skill"`;
 - when a change affects how the packages work together, check the "Related skills" section here and
   in the related repositories.
 
