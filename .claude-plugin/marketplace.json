@@ -1,0 +1,16 @@
+{
+  "name": "cardiac-geometriesx",
+  "owner": {
+    "name": "Henrik Finsberg"
+  },
+  "metadata": {
+    "description": "Agent skill for cardiac-geometriesx"
+  },
+  "plugins": [
+    {
+      "name": "cardiac-geometriesx",
+      "source": "./plugins/cardiac-geometriesx",
+      "description": "Make dolfinx meshes of the heart with markers, fibers, regions and coordinates with cardiac-geometriesx"
+    }
+  ]
+}

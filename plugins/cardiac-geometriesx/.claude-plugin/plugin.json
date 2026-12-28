@@ -1,0 +1,18 @@
+{
+  "name": "cardiac-geometriesx",
+  "description": "Make cardiac geometries for dolfinx (idealised, UK Biobank atlas or patient meshes) with markers, fibers, AHA regions and ventricular coordinates: it checks the environment, asks what you want, proposes alternatives, and builds and checks the geometry file",
+  "author": {
+    "name": "Henrik Finsberg"
+  },
+  "homepage": "https://github.com/ComputationalPhysiology/cardiac-geometriesx",
+  "repository": "https://github.com/ComputationalPhysiology/cardiac-geometriesx",
+  "license": "MIT",
+  "keywords": [
+    "cardiac",
+    "mesh",
+    "geometry",
+    "fenicsx",
+    "dolfinx",
+    "fibers"
+  ]
+}

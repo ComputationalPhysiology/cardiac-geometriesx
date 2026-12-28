@@ -68,6 +68,28 @@ or if you just want to create a mesh and exit you can run the command line inter
 docker run --rm -v $PWD:/home/shared -w /home/shared -it ghcr.io/computationalphysiology/cardiac-geometriesx:latest geox lv-ellipsoid --create-fibers lv-mesh --fiber-space P_2
 ```
 
+### AI agent skill
+
+cardiac-geometriesx ships an [agent skill](https://agentskills.io) that helps you make a cardiac
+geometry for dolfinx: it checks your environment, asks what the geometry is for, proposes the
+generator (idealised, UK Biobank atlas or patient mesh), fibers, regions and coordinates, and builds
+and checks the geometry file. It also knows the related packages and hands over to their skills.
+
+- **Claude Code:** `/plugin marketplace add ComputationalPhysiology/cardiac-geometriesx` then
+  `/plugin install cardiac-geometriesx@cardiac-geometriesx`
+- **Other agents** (Codex, Gemini CLI, GitHub Copilot, Cursor, OpenCode, ...):
+  `npx skills add ComputationalPhysiology/cardiac-geometriesx --skill cardiac-geometries`
+- **Manually:** copy [`plugins/cardiac-geometriesx/skills/cardiac-geometries`](https://github.com/ComputationalPhysiology/cardiac-geometriesx/tree/main/plugins/cardiac-geometriesx/skills/cardiac-geometries)
+  into your agent's skills directory (e.g. `~/.claude/skills/`).
+
+Then ask for what you want in plain words, for example
+
+> Make a biventricular mesh with fibers that I can use in dolfinx
+
+and the agent loads the skill on its own; or invoke it explicitly (`/cardiac-geometriesx:cardiac-geometries` in Claude Code,
+`/cardiac-geometries` if you copied the folder). Update it with `/plugin marketplace update cardiac-geometriesx` or
+`npx skills update`.
+
 ## Breaking changes
 
 Since 0.26, the fibers of `lv_ellipsoid` vary the fiber angle in the ellipsoid's own transmural coordinate,
