@@ -13,6 +13,7 @@ from . import check as _check
 from .coordinates import description, field_name
 from .geometry import IO_BACKEND_SUFFIXES, Geometry
 from .standard import FIBER_NAMES
+from .utils import as_basix_element
 
 UNIT_TO_CM = {"m": 1e2, "cm": 1.0, "mm": 1e-1}
 
@@ -60,7 +61,7 @@ def _field(comm: MPI.Comm, data: Any, info: dict[str, Any]) -> dict[str, Any]:
 def _degree(mesh: dolfinx.mesh.Mesh) -> int:
     domain = mesh.ufl_domain()
     assert domain is not None
-    return int(domain.ufl_coordinate_element().degree)
+    return int(as_basix_element(domain.ufl_coordinate_element()).degree)
 
 
 def summarize(geometry: Geometry, path: Path | None = None) -> dict[str, Any]:

@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from click.testing import CliRunner
 
-from cardiac_geometries import Geometry, cli
+from cardiac_geometries import Geometry, cli, utils
 
 try:
     import ldrb  # noqa: F401
@@ -425,7 +425,7 @@ def test_rotate(script, fiber_space, tmp_path: Path):
 def mesh_order(mesh: dolfinx.mesh.Mesh) -> int:
     domain = mesh.ufl_domain()
     assert domain is not None
-    return domain.ufl_coordinate_element().degree
+    return utils.as_basix_element(domain.ufl_coordinate_element()).degree
 
 
 @pytest.mark.parametrize(

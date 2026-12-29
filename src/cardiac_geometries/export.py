@@ -17,7 +17,7 @@ PYVISTA_MESSAGE = "Exporting a geometry needs pyvista: pip install cardiac-geome
 def _kind(u: dolfinx.fem.Function, degree: int) -> str:
     """How `u` is exported: ``"volume"`` (point data of volume.vtu), ``"cells"`` (cell data of
     volume.vtu), ``"quadrature"`` (a point cloud) or ``"own"`` (its own grid)."""
-    el = u.function_space.ufl_element()
+    el = utils.as_basix_element(u.function_space.ufl_element())
     if el.family_name == "quadrature":
         return "quadrature"
     discontinuous = bool(el.basix_element.discontinuous)

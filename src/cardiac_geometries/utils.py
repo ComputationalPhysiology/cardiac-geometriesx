@@ -16,6 +16,7 @@ import fenicsx_compat
 import numpy as np
 import numpy.typing as npt
 from structlog import get_logger
+from ufl.finiteelement import AbstractFiniteElement
 
 logger = get_logger()
 
@@ -132,10 +133,17 @@ def space_from_string(
     return dolfinx.fem.functionspace(mesh, el)
 
 
-def element2array(el: basix.ufl._ElementBase) -> np.ndarray:
+def as_basix_element(el: AbstractFiniteElement) -> basix.ufl._ElementBase:
+    """`el`, typed as the basix element that every element in dolfinx is. UFL declares
+    ``ufl_element()`` as its abstract class, which has no family, degree or continuity."""
+    return typing.cast(basix.ufl._ElementBase, el)
+
+
+def element2array(el: AbstractFiniteElement) -> np.ndarray:
     """The element `el` as an array: its family, cell type, degree and whether it is
     discontinuous, then the rank of its value shape and the shape's extents (``0`` for a
     scalar, ``1, 3`` for a 3-vector). :func:`array2element` reads it back."""
+    el = as_basix_element(el)
     shape = tuple(int(n) for n in el.reference_value_shape)
     if el.family_name in quads:
         head = [QUADNR, int(el.cell_type), int(el.degree), 0]
@@ -433,7 +441,7 @@ def save_mesh_to_xdmf(
     """
     domain = mesh.ufl_domain()
     assert domain is not None
-    if domain.ufl_coordinate_element().degree > 2:
+    if as_basix_element(domain.ufl_coordinate_element()).degree > 2:
         # XDMF cannot represent cells of higher order, but they are saved to geometry.bp
         logger.info(f"Skip saving {fname}: XDMF only supports meshes of order at most 2")
         return
