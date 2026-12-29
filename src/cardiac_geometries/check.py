@@ -6,13 +6,14 @@ from typing import Literal
 
 from mpi4py import MPI
 
-import basix.ufl
 import dolfinx
 import numpy as np
+from ufl.finiteelement import AbstractFiniteElement
 
 from . import standard
 from .geometry import Geometry
 from .metadata import FORMAT, UNITS
+from .utils import as_basix_element
 
 FIBER_TOL = 1e-6
 #: The name of :data:`FIBER_TOL` in 0.24, kept for code that imports it.
@@ -64,8 +65,9 @@ def _element(data: object) -> tuple | None:
     return _family(el)
 
 
-def _family(el: basix.ufl._ElementBase) -> tuple[str, int, bool]:
+def _family(el: AbstractFiniteElement) -> tuple[str, int, bool]:
     """``(family, degree, discontinuous)`` of an element, blocked or not."""
+    el = as_basix_element(el)
     try:
         discontinuous = bool(getattr(el.basix_element, "discontinuous", False))
     except NotImplementedError:

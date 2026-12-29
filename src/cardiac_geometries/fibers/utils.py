@@ -11,7 +11,7 @@ import numpy as np
 # cardiac-coordinates solves the Laplace problem; without it, the copy in `_fallback` (see
 # `_compat`)
 from .._compat import FALLBACK, endo_epi_laplace
-from ..utils import element2array, json_serial
+from ..utils import as_basix_element, element2array, json_serial
 
 
 class Microstructure(NamedTuple):
@@ -41,7 +41,8 @@ def save_microstructure(
     # Save for paraview visualization
 
     if viz:
-        if functions[0].function_space.ufl_element().family_name == "quadrature":
+        element = as_basix_element(functions[0].function_space.ufl_element())
+        if element.family_name == "quadrature":
             from scifem.xdmf import XDMFFile
 
             if viz_path is None:

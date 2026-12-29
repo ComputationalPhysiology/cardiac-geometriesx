@@ -128,6 +128,9 @@ test = "pytest"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "agent_skill: tests of the agent skill in plugins/ (deselect with '-m \"not agent_skill\"')",
+]
 
 [tool.isort]
 profile = "black"
@@ -230,3 +233,8 @@ current_version = "0.28.0"
 filename = "pyproject.toml"
 search = 'version = "{current_version}"'
 replace = 'version = "{new_version}"'
+
+[[tool.bumpversion.files]]
+filename = "plugins/cardiac-geometriesx/skills/cardiac-geometries/SKILL.md"
+search = "This skill describes cardiac-geometriesx {current_major}.{current_minor}."
+replace = "This skill describes cardiac-geometriesx {new_major}.{new_minor}."

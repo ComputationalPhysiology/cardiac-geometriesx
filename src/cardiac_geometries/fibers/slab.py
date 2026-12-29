@@ -3,7 +3,7 @@ from pathlib import Path
 import dolfinx
 import numpy as np
 
-from ..utils import space_from_string
+from ..utils import as_basix_element, space_from_string
 from . import utils
 from .utils import endo_epi_laplace
 
@@ -34,7 +34,7 @@ def compute_system(
     """
 
     V = t_func.function_space
-    element = V.ufl_element()
+    element = as_basix_element(V.ufl_element())
     mesh = V.mesh
 
     alpha = lambda x: (alpha_endo + (alpha_epi - alpha_endo) * x) * (np.pi / 180)

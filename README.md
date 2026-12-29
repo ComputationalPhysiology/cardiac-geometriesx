@@ -61,12 +61,34 @@ docker pull ghcr.io/computationalphysiology/cardiac-geometriesx:latest
 ```
 To start a new container interactive you can do
 ```
-docker run --name geox -v $PWD:/home/shared -w /home/shared -it ghcr.io/computationalphysiology/cardiac-geometriesx:latest
+docker run --name geox -v $PWD:/home/shared -w /home/shared -it --entrypoint /bin/bash ghcr.io/computationalphysiology/cardiac-geometriesx:latest
 ```
-or if you just want to create a mesh and exit you can run the command line interface directly e.g
+or if you just want to create a mesh and exit you can run the command line interface directly (the entry point of the image is `geox`) e.g
 ```
-docker run --rm -v $PWD:/home/shared -w /home/shared -it ghcr.io/computationalphysiology/cardiac-geometriesx:latest geox lv-ellipsoid --create-fibers lv-mesh --fiber-space P_2
+docker run --rm -v $PWD:/home/shared -w /home/shared -it ghcr.io/computationalphysiology/cardiac-geometriesx:latest lv-ellipsoid --create-fibers lv-mesh --fiber-space P_2
 ```
+
+### AI agent skill
+
+cardiac-geometriesx ships an [agent skill](https://agentskills.io) that helps you make a cardiac
+geometry for dolfinx: it checks your environment, asks what the geometry is for, proposes the
+generator (idealised, UK Biobank atlas or patient mesh), fibers, regions and coordinates, and builds
+and checks the geometry file. It also knows the related packages and hands over to their skills.
+
+- **Claude Code:** `/plugin marketplace add ComputationalPhysiology/cardiac-geometriesx` then
+  `/plugin install cardiac-geometriesx@cardiac-geometriesx`
+- **Other agents** (Codex, Gemini CLI, GitHub Copilot, Cursor, OpenCode, ...):
+  `npx skills add ComputationalPhysiology/cardiac-geometriesx --skill cardiac-geometries`
+- **Manually:** copy [`plugins/cardiac-geometriesx/skills/cardiac-geometries`](https://github.com/ComputationalPhysiology/cardiac-geometriesx/tree/main/plugins/cardiac-geometriesx/skills/cardiac-geometries)
+  into your agent's skills directory (e.g. `~/.claude/skills/`).
+
+Then ask for what you want in plain words, for example
+
+> Make a biventricular mesh with fibers that I can use in dolfinx
+
+and the agent loads the skill on its own; or invoke it explicitly (`/cardiac-geometriesx:cardiac-geometries` in Claude Code,
+`/cardiac-geometries` if you copied the folder). Update it with `/plugin marketplace update cardiac-geometriesx` or
+`npx skills update`.
 
 ## Breaking changes
 
