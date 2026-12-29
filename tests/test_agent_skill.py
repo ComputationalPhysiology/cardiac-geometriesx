@@ -226,12 +226,23 @@ def _commands() -> dict[str, set[str]]:
     }
 
 
+def test_docker_entry_point():
+    """The `docker run` lines give the image a command of the command line, without its name."""
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert re.findall(r"^ENTRYPOINT (.*)$", dockerfile, flags=re.M) == [f'["{CLI_PROG}"]']
+    assert not re.search(rf"{REPO}:latest {CLI_PROG}\b", _skill_text())
+
+
 def test_command_lines_exist():
     commands = _commands()
     calls = []
     for span in _code(_skill_text()):
         for line in span.replace("\\\n", " ").splitlines():
-            match = re.search(rf"(?:^|\s){CLI_PROG}((?:\s+\S+)+)", line.split(" #", 1)[0])
+            line = line.split(" #", 1)[0]
+            # The entry point of the Docker image is the command line
+            match = re.search(rf"(?:^|\s){CLI_PROG}((?:\s+\S+)+)", line) or re.search(
+                rf"/{REPO}:[\w.]+((?:\s+\S+)+)", line
+            )
             if match:
                 calls.append(match.group(1).split())
     assert calls, f"the skill should show {CLI_PROG} commands"
@@ -265,6 +276,7 @@ def test_command_line_angles_differ_from_python():
     app = importlib.import_module("cardiac_geometries.cli").app
     for command, function in (
         ("lv-ellipsoid", cardiac_geometries.mesh.lv_ellipsoid),
+        ("lv-ellipsoid-2d", cardiac_geometries.mesh.lv_ellipsoid_2D),
         ("biv-ellipsoid", cardiac_geometries.mesh.biv_ellipsoid),
         ("slab", cardiac_geometries.mesh.slab),
         ("cylinder", cardiac_geometries.mesh.cylinder),

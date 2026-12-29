@@ -8,10 +8,10 @@ conda install -c conda-forge cardiac-geometriesx     # brings DOLFINx
 python3 -m pip install cardiac-geometriesx           # DOLFINx is already installed
 ```
 
-Docker, without installing anything:
+Docker, without installing anything (the entry point of the image is `geox`):
 
 ```bash
-docker run --rm -v "$PWD":/home/shared -w /home/shared ghcr.io/computationalphysiology/cardiac-geometriesx:latest geox lv-ellipsoid lv --create-fibers --fiber-angle-endo 60 --fiber-angle-epi -60
+docker run --rm -v "$PWD":/home/shared -w /home/shared ghcr.io/computationalphysiology/cardiac-geometriesx:latest lv-ellipsoid lv --create-fibers --fiber-angle-endo 60 --fiber-angle-epi -60
 ```
 
 ## What each feature needs

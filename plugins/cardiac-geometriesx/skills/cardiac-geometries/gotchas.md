@@ -1,11 +1,11 @@
 # Gotchas
 
-Checked with cardiac-geometriesx 0.28.0 and DOLFINx 0.12.
+Checked with DOLFINx 0.12 and the cardiac-geometriesx version named in [SKILL.md](SKILL.md).
 
 ## The command line's fiber angles have the opposite sign
 
-`geox lv-ellipsoid`, `geox biv-ellipsoid`, `geox slab` and the `geox cylinder` commands default to
--60 (endocardium) and 60 (epicardium). The Python functions default to 60 and -60, as does
+`geox lv-ellipsoid`, `geox lv-ellipsoid-2d`, `geox biv-ellipsoid`, `geox slab` and the
+`geox cylinder` commands default to -60 (endocardium) and 60 (epicardium). The Python functions default to 60 and -60, as does
 `geox ukb`. Pass `--fiber-angle-endo` and `--fiber-angle-epi` always.
 
 ## Other defaults that differ between Python and the command line

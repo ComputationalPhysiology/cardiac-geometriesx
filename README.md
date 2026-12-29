@@ -61,11 +61,11 @@ docker pull ghcr.io/computationalphysiology/cardiac-geometriesx:latest
 ```
 To start a new container interactive you can do
 ```
-docker run --name geox -v $PWD:/home/shared -w /home/shared -it ghcr.io/computationalphysiology/cardiac-geometriesx:latest
+docker run --name geox -v $PWD:/home/shared -w /home/shared -it --entrypoint /bin/bash ghcr.io/computationalphysiology/cardiac-geometriesx:latest
 ```
-or if you just want to create a mesh and exit you can run the command line interface directly e.g
+or if you just want to create a mesh and exit you can run the command line interface directly (the entry point of the image is `geox`) e.g
 ```
-docker run --rm -v $PWD:/home/shared -w /home/shared -it ghcr.io/computationalphysiology/cardiac-geometriesx:latest geox lv-ellipsoid --create-fibers lv-mesh --fiber-space P_2
+docker run --rm -v $PWD:/home/shared -w /home/shared -it ghcr.io/computationalphysiology/cardiac-geometriesx:latest lv-ellipsoid --create-fibers lv-mesh --fiber-space P_2
 ```
 
 ### AI agent skill

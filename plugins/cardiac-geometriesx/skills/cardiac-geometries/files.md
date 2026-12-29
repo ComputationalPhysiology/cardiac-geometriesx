@@ -14,7 +14,7 @@ fibers, the fields, the unit and the marker names. It is all a simulation needs;
 | `geox fibers FILE --ldrb angles.toml --fiber-space Quadrature_6` | computes Bayer fibers into the file, replacing earlier ones |
 | `geox celltype FILE` | computes the transmural cell type into the file |
 | `geox rotate IN OUT --target-normal 1 0 0` | turns the base normal, which points into the heart, to a direction |
-| `geox refine IN OUT --levels 1` | refines, carrying tags and fields but not fibers; a `celltype` field must be dropped with `--drop celltype` and computed again |
+| `geox refine IN OUT --levels 1` | refines, carrying tags and fields but not fibers; a `celltype` field is carried if it was made with `geox celltype FILE --space DG_0`; on the default `P_1`, drop it with `--drop celltype` and compute it again |
 | `geox convert OLD_FOLDER OUT --mapping mapping.toml` | turns an older geometry into one file |
 | `geox build RECIPE OUT` | builds a file from a recipe |
 

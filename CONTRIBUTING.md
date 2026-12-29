@@ -25,10 +25,11 @@ defaults and markers of the package, so it goes stale when the code changes.
 - describe a new feature where a user would need it: a choice in `SKILL.md`, the details in the
   reference file it belongs to, and pitfalls in `gotchas.md`;
 - remove a gotcha that you fixed, or say which version fixed it;
-- update the version that `SKILL.md` says it describes;
-- run `python3 -m pytest tests/test_agent_skill.py`. It checks that every function, argument and command-line option
-  the skill names exists and that its first example runs. It cannot tell that a new feature is
-  missing from the skill, so that part is up to you and the reviewer;
+- leave the version that `SKILL.md` says it describes: `bump-my-version` updates it at a release;
+- run `python3 -m pytest tests/test_agent_skill.py`. It checks that the functions, arguments and command-line options
+  the skill names exist and that its first example runs. It does not check the recipe, the tables of
+  defaults or that an argument in the text belongs to the function it is about, and it cannot tell
+  that a new feature is missing from the skill, so that part is up to you and the reviewer;
 - keep tests of the skill in that file, where they all get the marker `agent_skill`. A build that does
   not ship `plugins/`, such as a conda build, can skip them with `python3 -m pytest -m "not agent_skill"`;
 - when a change affects how the packages work together, check the "Related skills" section here and

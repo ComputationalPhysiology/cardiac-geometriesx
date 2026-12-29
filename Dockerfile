@@ -12,4 +12,4 @@ RUN HDF5_MPI=ON HDF5_PKGCONFIG_NAME="hdf5" python3 -m pip install h5py --no-buil
 RUN python3 -m pip install --group build
 RUN python3 -m pip install scifem --no-build-isolation
 RUN python3 -m pip install ".[docs]"
-ENTRYPOINT ["/bin/bash"]
+ENTRYPOINT ["geox"]
