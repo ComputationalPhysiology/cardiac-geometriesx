@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import dolfinx
+import fenicsx_compat
 import numpy as np
 
 from . import utils
@@ -90,7 +91,7 @@ def export(geometry: Geometry, outdir: Path) -> list[Path]:
         written.append(path)
 
     tdim = mesh.topology.dim
-    degree = int(mesh.geometry.cmaps[0].degree)
+    degree = int(fenicsx_compat.cmap(mesh).degree)
     V0 = dolfinx.fem.functionspace(mesh, ("Lagrange", degree))
     cells, types, x = dolfinx.plot.vtk_mesh(V0)  # type: ignore[arg-type]
     volume = pv.UnstructuredGrid(cells, types, x)

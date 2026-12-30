@@ -6,6 +6,7 @@ from pathlib import Path
 
 from mpi4py import MPI
 
+import fenicsx_compat
 import numpy as np
 import pytest
 
@@ -100,7 +101,7 @@ def test_lv_ellipsoid_hex_aha(outdir: Path):
 def test_lv_ellipsoid_hex_order_2(outdir: Path):
     geometry = mesh.lv_ellipsoid(outdir, order=2, cell_type="hexahedron")
     assert geometry.mesh.topology.cell_name() == "hexahedron"
-    assert geometry.mesh.geometry.cmaps[0].degree == 2
+    assert fenicsx_compat.cmap(geometry.mesh).degree == 2
 
 
 def test_hex_order_3_raises(outdir: Path):

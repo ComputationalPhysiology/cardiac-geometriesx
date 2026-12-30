@@ -5,6 +5,7 @@ import logging
 from mpi4py import MPI
 
 import dolfinx
+import fenicsx_compat
 import numpy as np
 import pytest
 import ufl
@@ -166,7 +167,7 @@ def test_refine_inherits_a_dg0_field_exactly(biv, folder):
     def cells(geo, f):
         mesh = geo.mesh
         n = mesh.topology.index_map(3).size_local
-        pts = mesh.geometry.x[mesh.geometry.dofmaps[0][:n]]
+        pts = mesh.geometry.x[fenicsx_compat.dofmap(mesh)[:n]]
         vals = f.x.array[f.function_space.dofmap.list[:n, 0]]
         return pts, vals
 

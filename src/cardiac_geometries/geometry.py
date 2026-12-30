@@ -12,6 +12,7 @@ from typing import Any
 from mpi4py import MPI
 
 import dolfinx
+import fenicsx_compat
 import io4dolfinx
 import numpy as np
 import ufl
@@ -615,7 +616,7 @@ class Geometry:
         mesh = self.mesh
         cfun = self.cfun
         ffun = self.ffun
-        degree = int(mesh.geometry.cmaps[0].degree)
+        degree = int(fenicsx_compat.cmap(mesh).degree)
         if degree > 1:
             raise ValueError(
                 f"cannot refine a mesh of degree {degree}: only meshes of degree 1 (straight "

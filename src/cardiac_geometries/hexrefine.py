@@ -116,7 +116,7 @@ def _check(mesh: dolfinx.mesh.Mesh) -> None:
         raise ValueError(
             f"refine_hexahedra refines hexahedra, got {mesh.topology.cell_name()} cells"
         )
-    degree = int(mesh.geometry.cmaps[0].degree)
+    degree = int(fenicsx_compat.cmap(mesh).degree)
     if degree > 1:
         raise ValueError(
             f"cannot refine a mesh of degree {degree}: only meshes of degree 1 (straight cells) "
