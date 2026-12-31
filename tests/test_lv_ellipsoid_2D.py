@@ -4,6 +4,7 @@ from typing import Any
 from mpi4py import MPI
 
 import dolfinx
+import fenicsx_compat
 import numpy as np
 import pytest
 from click.testing import CliRunner
@@ -39,7 +40,7 @@ def test_lv_ellipsoid_2D_mesh(geo_2d: Geometry):
     mesh = geo_2d.mesh
     assert mesh.geometry.dim == 2
     assert mesh.topology.dim == 2
-    assert mesh.geometry.cmaps[0].degree == 2
+    assert fenicsx_compat.cmap(mesh).degree == 2
     assert geo_2d.efun is None
     for name, dim in [("ENDO", 1), ("EPI", 1), ("BASE", 1), ("APEX", 1), ("ENDOPT", 0)]:
         assert geo_2d.markers[name][1] == dim
@@ -122,7 +123,7 @@ def test_lv_ellipsoid_2D_cli(tmp_path: Path):
 
     geo = Geometry.from_file(comm, path / "geometry.h5")
     assert geo.mesh.geometry.dim == 2
-    assert geo.mesh.geometry.cmaps[0].degree == 2
+    assert fenicsx_compat.cmap(geo.mesh).degree == 2
     assert geo.f0 is not None
     assert geo.f0.ufl_shape == (3,)
     assert geo.vfun is not None

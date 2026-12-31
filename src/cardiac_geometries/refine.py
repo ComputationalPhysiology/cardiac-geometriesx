@@ -21,6 +21,7 @@ from typing import Any
 
 import basix
 import dolfinx
+import fenicsx_compat
 import numpy as np
 
 from . import utils
@@ -90,7 +91,7 @@ def refine_geometry(geometry: Geometry, levels: int, drop: Sequence[str] = ()) -
     if levels < 1:
         raise ValueError(f"levels must be at least 1, got {levels}")
     mesh = geometry.mesh
-    degree = int(mesh.geometry.cmaps[0].degree)
+    degree = int(fenicsx_compat.cmap(mesh).degree)
     if degree > 1:
         # dolfinx.mesh.refine crashes the process on such a mesh
         raise ValueError(

@@ -19,6 +19,7 @@ jobs:
         container: [
           "ghcr.io/fenics/dolfinx/dolfinx:stable",
           "ghcr.io/fenics/dolfinx/dolfinx:v0.11.0",
+          "ghcr.io/fenics/dolfinx/dolfinx:v0.10.0",
           "ghcr.io/fenics/dolfinx/dolfinx:nightly",
         ]
     steps:
